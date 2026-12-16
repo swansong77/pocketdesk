@@ -1,0 +1,1075 @@
+import 'dart:async';
+import 'dart:ui';
+
+import 'package:desktop_drop/desktop_drop.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' hide ModifierKey;
+import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:local_auth/local_auth.dart';
+import 'package:pasteboard/pasteboard.dart';
+import 'package:speech_to_text/speech_to_text.dart';
+
+import '../../app/theme.dart';
+import '../../core/config/dock_config.dart';
+import '../../core/config/letterbox_solver.dart';
+import '../../core/input/haptics.dart';
+import '../../core/input/keyboard_bridge.dart';
+import '../../core/input/modifier_state.dart';
+import '../../core/input/touch_mapper.dart';
+import '../../core/input/trackpad_controller.dart';
+import '../../core/protocol/identity_store.dart';
+import '../../core/protocol/models.dart';
+import '../../core/transport/webrtc_session.dart';
+import '../settings/dock_editor_sheet.dart';
+import 'letterbox_panels.dart';
+import 'movable_dock.dart';
+import 'multi_session_screen.dart';
+import 'split_screen_coordinator.dart';
+
+class SessionScreen extends StatefulWidget {
+  final PairedHost host;
+  final ClientIdentity identity;
+  final String endpointHost;
+  final int endpointPort;
+  final ConnectionPath path;
+
+  const SessionScreen({
+    super.key,
+    required this.host,
+    required this.identity,
+    required this.endpointHost,
+    required this.endpointPort,
+    required this.path,
+  });
+
+  @override
+  State<SessionScreen> createState() => _SessionScreenState();
+}
+
+class _SessionScreenState extends State<SessionScreen> {
+  late final PocketDeskSession _session;
+  late final TrackpadController _trackpad;
+  final StickyModifierController _modifiers = StickyModifierController();
+  final TransformationController _zoomController = TransformationController();
+  final DockRepository _dockRepo = DockRepository();
+  final FocusNode _keyboardFocus = FocusNode();
+  final TextEditingController _softKeyboardCtrl = TextEditingController();
+
+  DockLayoutBundle _dockBundle = DockLayoutBundle.defaults();
+  String? _focusedExecutable;
+  String? _pinnedProfileId;
+
+  PointerInputMode _inputMode = PointerInputMode.trackpad;
+  bool _showKeyboardBar = false;
+  bool _showFloatingOverlay = false;
+  bool _showStatsOverlay = false;
+  bool _audioMuted = false;
+  bool _dictating = false;
+  List<MonitorInfo> _monitors = const [];
+  List<Map<String, dynamic>> _appCommands = const [];
+  Map<String, dynamic>? _latestStats;
+  String? _activeMonitorId;
+  String _statusText = 'Connecting...';
+  String _prevSoftText = '';
+  String _lastDictated = '';
+  bool _dropHovering = false;
+  String? _transferBanner;
+  final SpeechToText _speech = SpeechToText();
+  final LocalAuthentication _localAuth = LocalAuthentication();
+  final IdentityStore _identityStore = IdentityStore();
+
+  final Set<int> _twoFingerHoldPointers = {};
+  Timer? _twoFingerLongPressTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _session = PocketDeskSession(
+      host: widget.host,
+      connectionPath: widget.path,
+    );
+    _trackpad = TrackpadController(emit: (evt) {
+      if (evt['type'] == 'mouse_button' && evt['down'] == true) {
+        PocketDeskHaptics.click();
+      } else if (evt['type'] == 'scroll') {
+        PocketDeskHaptics.scrollTick();
+      }
+      _session.sendInput(evt);
+    });
+
+    _dockRepo.load().then((loaded) {
+      if (mounted) setState(() => _dockBundle = loaded);
+    });
+
+    _zoomController.addListener(() {
+      if (mounted) setState(() {});
+    });
+
+    _session.statusStream.listen((s) {
+      if (mounted) setState(() => _statusText = s);
+    });
+    _session.monitorsStream.listen((list) {
+      if (mounted) setState(() => _monitors = list);
+    });
+    _session.activeMonitorStream.listen((id) {
+      if (mounted) setState(() => _activeMonitorId = id);
+    });
+    _session.focusedAppStream.listen((evt) {
+      final exe = evt['executable'] as String?;
+      if (mounted && exe != null) {
+        setState(() => _focusedExecutable = exe);
+      }
+    });
+    _session.appCommandsStream.listen((cmds) {
+      if (mounted) setState(() => _appCommands = cmds);
+    });
+    _session.statsStream.listen((stats) {
+      if (mounted) setState(() => _latestStats = stats);
+    });
+    _session.clipboardStream.listen((text) {
+      Pasteboard.writeText(text);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Clipboard pulled from PC')),
+        );
+      }
+    });
+    _session.powerAckStream.listen((ack) {
+      if (!mounted) return;
+      final msg = ack['message'] as String? ?? 'Power command updated';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    });
+
+    _session.connect(
+      endpointHost: widget.endpointHost,
+      port: widget.endpointPort,
+      identity: widget.identity,
+    );
+  }
+
+  double get _currentZoom {
+    return _zoomController.value.getMaxScaleOnAxis().clamp(1.0, 6.0);
+  }
+
+  Offset get _currentPan {
+    final t = _zoomController.value.getTranslation();
+    return Offset(t.x, t.y);
+  }
+
+  void _setZoomScale(double nextScale) {
+    final clamped = nextScale.clamp(1.0, 6.0);
+    _zoomController.value = Matrix4.identity()..scale(clamped);
+  }
+
+  void _resetZoomFit() {
+    _zoomController.value = Matrix4.identity();
+  }
+
+  double get _activeAspectRatio {
+    final active = _monitors.where((m) => m.id == _activeMonitorId).firstOrNull;
+    if (active != null && active.height > 0) {
+      return active.width / active.height;
+    }
+    return 16 / 9;
+  }
+
+  void _handleSoftTextChange(String value) {
+    if (value.length > _prevSoftText.length) {
+      final added = value.substring(_prevSoftText.length);
+      _session.sendInput({'type': 'text_input', 'text': added});
+      for (final evt in _modifiers.consumeArmedAfterKey()) {
+        _session.sendInput(evt);
+      }
+    } else if (value.length < _prevSoftText.length) {
+      _sendTapKey('Backspace');
+    }
+    _prevSoftText = value;
+  }
+
+  void _sendTapKey(String domCode) {
+    _session.sendInput({
+      'type': 'key_event',
+      'code': domCode,
+      'down': true,
+      'modifiers': _modifiers.activeBitMask,
+    });
+    _session.sendInput({
+      'type': 'key_event',
+      'code': domCode,
+      'down': false,
+      'modifiers': _modifiers.activeBitMask,
+    });
+    for (final evt in _modifiers.consumeArmedAfterKey()) {
+      _session.sendInput(evt);
+    }
+    setState(() {});
+  }
+
+  void _sendShortcut(List<String> keys) {
+    for (final k in keys) {
+      _session.sendInput({
+        'type': 'key_event',
+        'code': k,
+        'down': true,
+        'modifiers': 0,
+      });
+    }
+    for (final k in keys.reversed) {
+      _session.sendInput({
+        'type': 'key_event',
+        'code': k,
+        'down': false,
+        'modifiers': 0,
+      });
+    }
+  }
+
+  void _executeDockItem(DockItem item) {
+    switch (item.kind) {
+      case DockItemKind.shortcut:
+        _sendShortcut(item.keys);
+        break;
+      case DockItemKind.hostApp:
+        final target = item.appId ?? item.executable ?? '';
+        if (target.isNotEmpty) _session.launchApp(target);
+        break;
+      case DockItemKind.customCommand:
+        if (item.command != null && item.command!.isNotEmpty) {
+          _session.launchApp(item.command!);
+        }
+        break;
+      case DockItemKind.action:
+        _executeDockAction(item.action ?? '');
+        break;
+    }
+  }
+
+  void _executeDockAction(String action) {
+    switch (action) {
+      case 'toggle_pointer_mode':
+        PocketDeskHaptics.modeChange();
+        setState(() {
+          _inputMode = _inputMode == PointerInputMode.trackpad
+              ? PointerInputMode.touch
+              : PointerInputMode.trackpad;
+        });
+        break;
+      case 'toggle_keyboard':
+        setState(() => _showKeyboardBar = !_showKeyboardBar);
+        break;
+      case 'fit_screen':
+        _resetZoomFit();
+        break;
+      case 'toggle_tool_overlay':
+        setState(() => _showFloatingOverlay = !_showFloatingOverlay);
+        break;
+      case 'clipboard_push':
+        _pushLocalClipboard();
+        break;
+      case 'clipboard_pull':
+        _session.pullClipboard();
+        break;
+      case 'sleep_host':
+        _confirmPowerAction(PowerAction.sleep);
+        break;
+      case 'split_screen':
+        _openSplitScreen();
+        break;
+      case 'select_monitor':
+        if (_monitors.length > 1) {
+          final idx = _monitors.indexWhere((m) => m.id == _activeMonitorId);
+          final next = _monitors[(idx + 1) % _monitors.length];
+          _session.sendControl({
+            'type': 'select_monitor',
+            'monitor_id': next.id,
+          });
+          setState(() => _activeMonitorId = next.id);
+        }
+        break;
+    }
+  }
+
+  Future<void> _openSplitScreen() async {
+    final hosts = await IdentityStore().loadPairedHosts();
+    if (!mounted) return;
+    final allHosts = hosts.isEmpty ? [widget.host] : hosts;
+    final currentPane = SplitPaneTarget(
+      paneId: 'pane_1',
+      host: widget.host,
+      endpointHost: widget.endpointHost,
+      endpointPort: widget.endpointPort,
+      path: widget.path,
+    );
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => MultiSessionScreen(
+          identity: widget.identity,
+          initialPanes: [currentPane],
+          allPairedHosts: allHosts,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pushLocalClipboard() async {
+    final text = await Pasteboard.text;
+    if (text != null && text.isNotEmpty) {
+      _session.pushClipboard(text);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Pushed clipboard to PC')),
+        );
+      }
+    }
+  }
+
+  Future<void> _confirmPowerAction(PowerAction action) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(action.displayLabel),
+        content: Text(
+          'Are you sure you want to ${action.displayLabel.toLowerCase()} on ${widget.host.name}?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(action.displayLabel),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      _session.sendPowerCommand(action, confirmed: true);
+    }
+  }
+
+  Future<void> _handleDroppedFiles(List<String> paths) async {
+    for (final path in paths) {
+      setState(() => _transferBanner = 'Sending ${path.split('/').last}...');
+      try {
+        final ack = await _session.sendFile(
+          path,
+          onProgress: (p) {
+            if (mounted) {
+              setState(() => _transferBanner =
+                  'Sending ${path.split('/').last}: ${(p * 100).round()}%');
+            }
+          },
+        );
+        if (mounted) {
+          setState(() => _transferBanner = ack['message'] as String?);
+        }
+      } catch (e) {
+        if (mounted) {
+          setState(() => _transferBanner = 'File drop failed: $e');
+        }
+      }
+    }
+    Future.delayed(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _transferBanner = null);
+    });
+  }
+
+  void _openDockEditor(DockProfile activeProfile) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => DockEditorSheet(
+        hostId: widget.host.hostId,
+        bundle: _dockBundle,
+        activeProfile: activeProfile,
+        session: _session,
+        onBundleUpdated: (next) async {
+          setState(() => _dockBundle = next);
+          await _dockRepo.save(next);
+        },
+      ),
+    );
+  }
+
+  Future<void> _toggleDictation() async {
+    if (_dictating) {
+      await _speech.stop();
+      if (mounted) setState(() => _dictating = false);
+      return;
+    }
+    final ok = await _speech.initialize();
+    if (!ok) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Speech recognition unavailable')),
+        );
+      }
+      return;
+    }
+    _lastDictated = '';
+    setState(() => _dictating = true);
+    await _speech.listen(
+      onResult: (res) {
+        final full = res.recognizedWords;
+        if (full.length > _lastDictated.length &&
+            full.startsWith(_lastDictated)) {
+          final delta = full.substring(_lastDictated.length);
+          if (delta.isNotEmpty) {
+            _session.sendInput({'type': 'text_input', 'text': delta});
+          }
+          _lastDictated = full;
+        }
+        if (res.finalResult && mounted) {
+          setState(() => _dictating = false);
+        }
+      },
+    );
+  }
+
+  Future<void> _triggerBiometricUnlock() async {
+    final pw = await _identityStore.loadHostUnlockPassword(widget.host.hostId);
+    if (pw == null || pw.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+                'Enable Biometric Unlock in Host Settings on the Home screen first.'),
+          ),
+        );
+      }
+      return;
+    }
+    final canBio = await _localAuth.canCheckBiometrics;
+    if (canBio) {
+      final verified = await _localAuth.authenticate(
+        localizedReason: 'Send unlock password to ${widget.host.name}',
+      );
+      if (!verified) return;
+    }
+    _session.sendBiometricUnlock(pw);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Biometric unlock sent')),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _speech.stop();
+    _twoFingerLongPressTimer?.cancel();
+    _zoomController.dispose();
+    _keyboardFocus.dispose();
+    _softKeyboardCtrl.dispose();
+    _session.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pathBadge =
+        widget.path == ConnectionPath.tailscale ? 'Tailscale' : 'LAN';
+    final orientation = MediaQuery.of(context).orientation;
+    final orientationKey = '${widget.host.hostId}_${orientation.name}';
+
+    final activeProfile = _dockBundle.resolveActiveProfile(
+      hostId: widget.host.hostId,
+      focusedExecutable: _focusedExecutable,
+      pinnedProfileId: _pinnedProfileId,
+    );
+    final placement = _dockBundle.orientationPositions[orientationKey] ??
+        DockPlacementPref(
+          edge: activeProfile.edge,
+          xFraction: activeProfile.xFraction,
+        );
+
+    return Scaffold(
+      backgroundColor: const Color(0xFF07080B),
+      body: KeyboardListener(
+        focusNode: _keyboardFocus,
+        autofocus: true,
+        onKeyEvent: (event) {
+          final domCode = KeyboardBridge.logicalKeyToDomCode(event.logicalKey);
+          if (domCode == null) return;
+          if (event is KeyDownEvent || event is KeyUpEvent) {
+            _session.sendInput({
+              'type': 'key_event',
+              'code': domCode,
+              'down': event is KeyDownEvent,
+              'modifiers': _modifiers.activeBitMask,
+            });
+          }
+        },
+        child: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final viewSize = constraints.biggest;
+              final dockOnTop = placement.edge == DockEdge.top;
+              final solution = LetterboxLayoutSolver.solve(
+                viewportSize: viewSize,
+                videoAspectRatio: _activeAspectRatio,
+                config: _dockBundle.letterbox,
+                zoomScale: _currentZoom,
+                panOffset: _currentPan,
+                topInset: dockOnTop ? 66.0 : 0.0,
+                bottomInset: dockOnTop ? 0.0 : 66.0,
+              );
+
+              final videoAlign = switch (_dockBundle.letterbox.alignment) {
+                VideoAlignment.topOrLeft =>
+                  (viewSize.width / viewSize.height < _activeAspectRatio)
+                      ? Alignment.topCenter
+                      : Alignment.centerLeft,
+                VideoAlignment.center => Alignment.center,
+                VideoAlignment.bottomOrRight =>
+                  (viewSize.width / viewSize.height < _activeAspectRatio)
+                      ? Alignment.bottomCenter
+                      : Alignment.centerRight,
+              };
+
+              return Stack(
+                children: [
+                  // Hero remote screen with strict aspect ratio + pinch/pan zoom + DropTarget
+                  Positioned.fill(
+                    child: DropTarget(
+                      onDragEntered: (_) => setState(() => _dropHovering = true),
+                      onDragExited: (_) => setState(() => _dropHovering = false),
+                      onDragDone: (details) {
+                        setState(() => _dropHovering = false);
+                        _handleDroppedFiles(
+                          details.files.map((f) => f.path).toList(),
+                        );
+                      },
+                      child: InteractiveViewer(
+                        transformationController: _zoomController,
+                        minScale: 1.0,
+                        maxScale: 6.0,
+                        child: Listener(
+                          behavior: HitTestBehavior.opaque,
+                          onPointerSignal: (signal) {
+                            if (signal is PointerScrollEvent) {
+                              _session.sendInput({
+                                'type': 'scroll',
+                                'dx': -signal.scrollDelta.dx * 0.04,
+                                'dy': -signal.scrollDelta.dy * 0.04,
+                              });
+                            }
+                          },
+                          onPointerDown: (e) {
+                            _twoFingerHoldPointers.add(e.pointer);
+                            if (_twoFingerHoldPointers.length == 2) {
+                              _twoFingerLongPressTimer?.cancel();
+                              _twoFingerLongPressTimer = Timer(
+                                const Duration(milliseconds: 520),
+                                () {
+                                  if (mounted &&
+                                      _twoFingerHoldPointers.length == 2) {
+                                    setState(() => _showFloatingOverlay =
+                                        !_showFloatingOverlay);
+                                  }
+                                },
+                              );
+                            } else {
+                              _twoFingerLongPressTimer?.cancel();
+                            }
+
+                            if (e.kind == PointerDeviceKind.mouse) {
+                              _session.sendInput({
+                                'type': 'mouse_button',
+                                'button':
+                                    (e.buttons & kSecondaryMouseButton) != 0
+                                        ? 'right'
+                                        : 'left',
+                                'down': true,
+                              });
+                              return;
+                            }
+                            if (_inputMode == PointerInputMode.trackpad) {
+                              _trackpad.onPointerDown(
+                                  e.pointer, e.localPosition);
+                            } else {
+                              final norm =
+                                  TouchCoordinateMapper.toNormalizedRemote(
+                                localPointInVideoViewport: e.localPosition,
+                                viewportSize: viewSize,
+                                videoAspectRatio: _activeAspectRatio,
+                                alignment: videoAlign,
+                              );
+                              if (norm != null) {
+                                _session.sendInput({
+                                  'type': 'pointer_abs',
+                                  'x': norm.dx,
+                                  'y': norm.dy,
+                                  'monitor_id': _activeMonitorId,
+                                });
+                                _session.sendInput({
+                                  'type': 'mouse_button',
+                                  'button': 'left',
+                                  'down': true,
+                                });
+                              }
+                            }
+                          },
+                          onPointerMove: (e) {
+                            if (e.delta.distance > 6) {
+                              _twoFingerLongPressTimer?.cancel();
+                            }
+                            if (e.kind == PointerDeviceKind.mouse) {
+                              _session.sendInput({
+                                'type': 'pointer_move',
+                                'dx': e.delta.dx,
+                                'dy': e.delta.dy,
+                              });
+                              return;
+                            }
+                            if (_inputMode == PointerInputMode.trackpad) {
+                              _trackpad.onPointerMove(
+                                  e.pointer, e.localPosition);
+                            }
+                          },
+                          onPointerUp: (e) {
+                            _twoFingerHoldPointers.remove(e.pointer);
+                            _twoFingerLongPressTimer?.cancel();
+                            if (e.kind == PointerDeviceKind.mouse) {
+                              _session.sendInput({
+                                'type': 'mouse_button',
+                                'button': 'left',
+                                'down': false,
+                              });
+                              return;
+                            }
+                            if (_inputMode == PointerInputMode.trackpad) {
+                              _trackpad.onPointerUp(e.pointer);
+                            } else {
+                              _session.sendInput({
+                                'type': 'mouse_button',
+                                'button': 'left',
+                                'down': false,
+                              });
+                            }
+                          },
+                          onPointerCancel: (e) {
+                            _twoFingerHoldPointers.remove(e.pointer);
+                            _twoFingerLongPressTimer?.cancel();
+                            _trackpad.onPointerCancel(e.pointer);
+                          },
+                          child: Padding(
+                            padding: EdgeInsets.only(
+                              top: dockOnTop ? 66.0 : 0.0,
+                              bottom: dockOnTop ? 0.0 : 66.0,
+                            ),
+                            child: Align(
+                              alignment: videoAlign,
+                              child: AspectRatio(
+                                aspectRatio: _activeAspectRatio,
+                                child: RTCVideoView(
+                                  _session.renderer,
+                                  objectFit: RTCVideoViewObjectFit
+                                      .RTCVideoViewObjectFitContain,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  // Smart Letterbox Tool Panels filling leftover black-bar areas
+                  if (!_showKeyboardBar)
+                    for (final panelPlacement in solution.placements)
+                      LetterboxPanelView(
+                        placement: panelPlacement,
+                        trackpad: _trackpad,
+                        shortcutItems:
+                            _dockBundle.letterbox.shortcutGridItems,
+                        currentZoom: _currentZoom,
+                        onZoomChanged: _setZoomScale,
+                        onFitReset: _resetZoomFit,
+                        onTriggerItem: _executeDockItem,
+                        onScrollDelta: (dx, dy) => _session.sendInput({
+                          'type': 'scroll',
+                          'dx': dx,
+                          'dy': dy,
+                        }),
+                        onTapMediaKey: _sendTapKey,
+                      ),
+
+                  // Compact floating status chip
+                  Positioned(
+                    top: dockOnTop ? 74 : 8,
+                    left: 10,
+                    child: _TranslucentSurface(
+                      radius: 20,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 4),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          InkWell(
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: () => Navigator.of(context).pop(),
+                            child: const Padding(
+                              padding: EdgeInsets.all(4),
+                              child: Icon(Icons.chevron_left, size: 18),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: const BoxDecoration(
+                              color: PocketDeskTheme.online,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            '${widget.host.name} · $pathBadge · $_statusText'
+                            '${_focusedExecutable != null ? " · $_focusedExecutable" : ""}',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w500,
+                              color: Colors.white70,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          InkWell(
+                            onTap: () => setState(() =>
+                                _showStatsOverlay = !_showStatsOverlay),
+                            child: Padding(
+                              padding: const EdgeInsets.all(2),
+                              child: Icon(
+                                Icons.speed,
+                                size: 15,
+                                color: _showStatsOverlay
+                                    ? PocketDeskTheme.accent
+                                    : Colors.white70,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          InkWell(
+                            onTap: () {
+                              final next = !_audioMuted;
+                              setState(() => _audioMuted = next);
+                              _session.setAudioMute(next);
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.all(2),
+                              child: Icon(
+                                _audioMuted
+                                    ? Icons.volume_off
+                                    : Icons.volume_up,
+                                size: 15,
+                                color: _audioMuted
+                                    ? Colors.amberAccent
+                                    : Colors.white70,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          InkWell(
+                            onTap: _toggleDictation,
+                            child: Padding(
+                              padding: const EdgeInsets.all(2),
+                              child: Icon(
+                                _dictating ? Icons.mic : Icons.mic_none,
+                                size: 15,
+                                color: _dictating
+                                    ? Colors.redAccent
+                                    : Colors.white70,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          InkWell(
+                            onTap: _triggerBiometricUnlock,
+                            child: const Padding(
+                              padding: EdgeInsets.all(2),
+                              child: Icon(Icons.fingerprint,
+                                  size: 15, color: Colors.white70),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          PopupMenuButton<PowerAction>(
+                            tooltip: 'Power Commands',
+                            onSelected: _confirmPowerAction,
+                            itemBuilder: (_) => [
+                              for (final act in PowerAction.values)
+                                PopupMenuItem(
+                                  value: act,
+                                  child: Text(act.displayLabel),
+                                ),
+                            ],
+                            child: const Icon(Icons.power_settings_new,
+                                size: 16, color: Colors.white70),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                  if (_dropHovering)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: Container(
+                          color: PocketDeskTheme.accent.withValues(alpha: 0.14),
+                          child: const Center(
+                            child: _TranslucentSurface(
+                              child: Text('Drop files to send to PC'),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+
+                  if (_transferBanner != null)
+                    Positioned(
+                      top: dockOnTop ? 114 : 48,
+                      left: 12,
+                      child: _TranslucentSurface(
+                        child: Text(
+                          _transferBanner!,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ),
+
+                  if (_showStatsOverlay)
+                    Positioned(
+                      top: dockOnTop ? 114 : 48,
+                      right: 12,
+                      child: _TranslucentSurface(
+                        radius: 14,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                        child: Text(
+                          'Path: $pathBadge\n'
+                          'FPS: ${_latestStats?['fps'] ?? "--"} · '
+                          '${_latestStats?['bitrate_kbps'] ?? "--"} kbps\n'
+                          'Encode: ${_latestStats?['encode_ms'] ?? "--"} ms · '
+                          '${_latestStats?['codec'] ?? "H264"}',
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 11,
+                            color: Colors.white70,
+                          ),
+                        ),
+                      ),
+                    ),
+
+                  if (_appCommands.isNotEmpty && !_showKeyboardBar)
+                    Positioned(
+                      top: dockOnTop ? 114 : 44,
+                      left: 10,
+                      right: _showStatsOverlay ? 180 : 10,
+                      child: SizedBox(
+                        height: 34,
+                        child: ListView(
+                          scrollDirection: Axis.horizontal,
+                          children: [
+                            for (final cmd in _appCommands)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: ActionChip(
+                                  visualDensity: VisualDensity.compact,
+                                  label: Text(
+                                    cmd['label'] as String? ?? '',
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                  onPressed: () {
+                                    PocketDeskHaptics.click();
+                                    _sendShortcut(
+                                      List<String>.from(
+                                          cmd['keys'] as List? ?? const []),
+                                    );
+                                  },
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+
+                  // Draggable & resizable floating overlay fallback
+                  if (_showFloatingOverlay)
+                    FloatingToolsOverlay(
+                      trackpad: _trackpad,
+                      shortcutItems: _dockBundle.letterbox.shortcutGridItems,
+                      currentZoom: _currentZoom,
+                      onZoomChanged: _setZoomScale,
+                      onFitReset: _resetZoomFit,
+                      onTriggerItem: _executeDockItem,
+                      onTapMediaKey: _sendTapKey,
+                      onClose: () =>
+                          setState(() => _showFloatingOverlay = false),
+                    ),
+
+                  // Movable, auto-hiding, customizable Dock
+                  MovableDock(
+                    profile: activeProfile,
+                    placement: placement,
+                    onPlacementChanged: (nextPref) async {
+                      final nextMap = Map<String, DockPlacementPref>.from(
+                          _dockBundle.orientationPositions)
+                        ..[orientationKey] = nextPref;
+                      final nextBundle = DockLayoutBundle(
+                        schemaVersion: _dockBundle.schemaVersion,
+                        profiles: _dockBundle.profiles,
+                        appRules: _dockBundle.appRules,
+                        letterbox: _dockBundle.letterbox,
+                        orientationPositions: nextMap,
+                      );
+                      setState(() => _dockBundle = nextBundle);
+                      await _dockRepo.save(nextBundle);
+                    },
+                    onItemTap: _executeDockItem,
+                    onOpenEditor: () => _openDockEditor(activeProfile),
+                    topAttachWidget: _showKeyboardBar
+                        ? _ModifierRow(
+                            modifiers: _modifiers,
+                            textController: _softKeyboardCtrl,
+                            onTextChanged: _handleSoftTextChange,
+                            onToggleModifier: (m) {
+                              for (final evt in _modifiers.toggle(m)) {
+                                _session.sendInput(evt);
+                              }
+                              setState(() {});
+                            },
+                            onTapSpecialKey: _sendTapKey,
+                          )
+                        : null,
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TranslucentSurface extends StatelessWidget {
+  final Widget child;
+  final double radius;
+  final EdgeInsetsGeometry padding;
+
+  const _TranslucentSurface({
+    required this.child,
+    this.radius = 20,
+    this.padding = const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        child: Container(
+          padding: padding,
+          decoration: BoxDecoration(
+            color: const Color(0xD9151821),
+            borderRadius: BorderRadius.circular(radius),
+            border: Border.all(color: const Color(0x22FFFFFF)),
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+class _ModifierRow extends StatelessWidget {
+  final StickyModifierController modifiers;
+  final TextEditingController textController;
+  final ValueChanged<String> onTextChanged;
+  final ValueChanged<ModifierKey> onToggleModifier;
+  final ValueChanged<String> onTapSpecialKey;
+
+  const _ModifierRow({
+    required this.modifiers,
+    required this.textController,
+    required this.onTextChanged,
+    required this.onToggleModifier,
+    required this.onTapSpecialKey,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    const specialKeys = [
+      ('Esc', 'Escape'),
+      ('Tab', 'Tab'),
+      ('←', 'ArrowLeft'),
+      ('↑', 'ArrowUp'),
+      ('↓', 'ArrowDown'),
+      ('→', 'ArrowRight'),
+      ('F1', 'F1'),
+      ('F2', 'F2'),
+      ('F3', 'F3'),
+      ('F4', 'F4'),
+      ('F5', 'F5'),
+      ('F6', 'F6'),
+      ('F7', 'F7'),
+      ('F8', 'F8'),
+      ('F9', 'F9'),
+      ('F10', 'F10'),
+      ('F11', 'F11'),
+      ('F12', 'F12'),
+    ];
+
+    return _TranslucentSurface(
+      radius: 18,
+      padding: const EdgeInsets.all(8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final mod in ModifierKey.values)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text(mod.label),
+                      selected: modifiers.stateOf(mod) != StickyState.off,
+                      onSelected: (_) => onToggleModifier(mod),
+                    ),
+                  ),
+                for (final pair in specialKeys)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ActionChip(
+                      label: Text(pair.$1),
+                      onPressed: () => onTapSpecialKey(pair.$2),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          SizedBox(
+            height: 36,
+            child: TextField(
+              controller: textController,
+              onChanged: onTextChanged,
+              decoration: const InputDecoration(
+                hintText: 'Tap here to type with system keyboard...',
+                isDense: true,
+                border: OutlineInputBorder(),
+                contentPadding:
+                    EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -1,0 +1,24 @@
+[package]
+name = "pd-agent"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+pd-capture = { path = "../pd-capture" }
+pd-encode = { path = "../pd-encode" }
+pd-input = { path = "../pd-input" }
+pd-protocol = { path = "../pd-protocol" }
+pd-signaling = { path = "../pd-signaling" }
+pd-system = { path = "../pd-system" }
+pd-webrtc = { path = "../pd-webrtc" }
+qrcode.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows.workspace = true

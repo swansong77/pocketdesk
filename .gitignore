@@ -1,0 +1,29 @@
+# Rust
+/host/target/
+
+# Flutter / Dart
+/client/.dart_tool/
+/client/.packages
+/client/build/
+/client/.flutter-plugins
+/client/.flutter-plugins-dependencies
+/client/android/.gradle/
+/client/android/local.properties
+/client/ios/Pods/
+/client/ios/.symlinks/
+/client/ios/Flutter/ephemeral/
+/client/macos/Pods/
+/client/macos/Flutter/ephemeral/
+/client/macos/Podfile.lock
+/client/ios/Podfile.lock
+*.xcuserdata/
+
+# OS & Secrets
+.DS_Store
+**/.DS_Store
+*.key
+*.pem
+*.db
+*.jks
+*.keystore
+.env

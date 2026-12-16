@@ -1,0 +1,435 @@
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' hide ModifierKey;
+import 'package:flutter_webrtc/flutter_webrtc.dart';
+
+import '../../app/theme.dart';
+import '../../core/input/keyboard_bridge.dart';
+import '../../core/input/modifier_state.dart';
+import '../../core/input/trackpad_controller.dart';
+import '../../core/protocol/identity_store.dart';
+import '../../core/protocol/models.dart';
+import '../../core/transport/webrtc_session.dart';
+import 'split_screen_coordinator.dart';
+
+class MultiSessionScreen extends StatefulWidget {
+  final ClientIdentity identity;
+  final List<SplitPaneTarget> initialPanes;
+  final List<PairedHost> allPairedHosts;
+
+  const MultiSessionScreen({
+    super.key,
+    required this.identity,
+    required this.initialPanes,
+    required this.allPairedHosts,
+  });
+
+  @override
+  State<MultiSessionScreen> createState() => _MultiSessionScreenState();
+}
+
+class _MultiSessionScreenState extends State<MultiSessionScreen> {
+  late final SplitScreenCoordinator _coord;
+  final Map<String, PocketDeskSession> _sessions = {};
+  final Map<String, String> _statuses = {};
+  final StickyModifierController _modifiers = StickyModifierController();
+  final FocusNode _keyboardFocus = FocusNode();
+  PointerInputMode _inputMode = PointerInputMode.trackpad;
+  bool _showKeyboard = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _coord = SplitScreenCoordinator(initialPanes: widget.initialPanes);
+    for (final pane in _coord.panes) {
+      _connectPane(pane);
+    }
+    _coord.applyBandwidthPolicy(_sendQualityToPane);
+  }
+
+  void _connectPane(SplitPaneTarget pane) {
+    final session = PocketDeskSession(
+      host: pane.host,
+      connectionPath: pane.path,
+    );
+    _sessions[pane.paneId] = session;
+    _statuses[pane.paneId] = 'Connecting...';
+    session.statusStream.listen((s) {
+      if (mounted) setState(() => _statuses[pane.paneId] = s);
+    });
+    session.connect(
+      endpointHost: pane.endpointHost,
+      port: pane.endpointPort,
+      identity: widget.identity,
+    );
+  }
+
+  void _sendQualityToPane(
+    String paneId,
+    int fps,
+    int bitrateKbps,
+    int? maxWidth,
+  ) {
+    _sessions[paneId]?.sendControl({
+      'type': 'set_stream_quality',
+      'target_fps': fps,
+      'max_bitrate_kbps': bitrateKbps,
+      'max_width': maxWidth,
+    });
+  }
+
+  PocketDeskSession? get _focusedSession {
+    final fp = _coord.focusedPane;
+    return fp != null ? _sessions[fp.paneId] : null;
+  }
+
+  @override
+  void dispose() {
+    _keyboardFocus.dispose();
+    for (final s in _sessions.values) {
+      s.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final visibleIndices = _coord.maximizedIndex != null
+        ? [_coord.maximizedIndex!]
+        : List<int>.generate(_coord.panes.length, (i) => i);
+
+    return Scaffold(
+      backgroundColor: const Color(0xFF07080B),
+      body: KeyboardListener(
+        focusNode: _keyboardFocus,
+        autofocus: true,
+        onKeyEvent: (event) {
+          final domCode = KeyboardBridge.logicalKeyToDomCode(event.logicalKey);
+          if (domCode == null) return;
+          if (event is KeyDownEvent || event is KeyUpEvent) {
+            _focusedSession?.sendInput({
+              'type': 'key_event',
+              'code': domCode,
+              'down': event is KeyDownEvent,
+              'modifiers': _modifiers.activeBitMask,
+            });
+          }
+        },
+        child: SafeArea(
+          child: Stack(
+            children: [
+              Positioned.fill(
+                bottom: 66,
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: _buildLayout(visibleIndices),
+                ),
+              ),
+              Positioned(
+                left: 10,
+                right: 10,
+                bottom: 10,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_showKeyboard) ...[
+                      Card(
+                        color: const Color(0xD9151821),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 6),
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                for (final mod in ModifierKey.values)
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 6),
+                                    child: ChoiceChip(
+                                      label: Text(mod.label),
+                                      selected: _modifiers.stateOf(mod) !=
+                                          StickyState.off,
+                                      onSelected: (_) {
+                                        for (final evt
+                                            in _modifiers.toggle(mod)) {
+                                          _focusedSession?.sendInput(evt);
+                                        }
+                                        setState(() {});
+                                      },
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                    ],
+                    Center(
+                      child: Card(
+                        color: const Color(0xD9151821),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(24),
+                          side: const BorderSide(color: Color(0x22FFFFFF)),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 4),
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  icon: const Icon(Icons.arrow_back, size: 18),
+                                  onPressed: () => Navigator.of(context).pop(),
+                                ),
+                                SegmentedButton<SplitLayoutMode>(
+                                  segments: const [
+                                    ButtonSegment(
+                                        value: SplitLayoutMode.sideBySide,
+                                        label: Text('2-Side')),
+                                    ButtonSegment(
+                                        value: SplitLayoutMode.stacked,
+                                        label: Text('2-Stack')),
+                                    ButtonSegment(
+                                        value: SplitLayoutMode.grid2x2,
+                                        label: Text('2×2')),
+                                  ],
+                                  selected: {_coord.layoutMode},
+                                  onSelectionChanged: (sel) {
+                                    setState(() {
+                                      _coord.maximizedIndex = null;
+                                      _coord.layoutMode = sel.first;
+                                    });
+                                  },
+                                ),
+                                const SizedBox(width: 8),
+                                IconButton(
+                                  tooltip: 'Toggle Trackpad/Touch',
+                                  icon: Icon(
+                                    _inputMode == PointerInputMode.trackpad
+                                        ? Icons.mouse
+                                        : Icons.touch_app,
+                                    size: 18,
+                                  ),
+                                  onPressed: () => setState(() {
+                                    _inputMode =
+                                        _inputMode == PointerInputMode.trackpad
+                                            ? PointerInputMode.touch
+                                            : PointerInputMode.trackpad;
+                                  }),
+                                ),
+                                IconButton(
+                                  tooltip: 'Modifiers',
+                                  icon: const Icon(Icons.keyboard, size: 18),
+                                  onPressed: () => setState(
+                                      () => _showKeyboard = !_showKeyboard),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLayout(List<int> indices) {
+    if (indices.length == 1) {
+      return _buildPaneWidget(indices.first);
+    }
+    if (_coord.layoutMode == SplitLayoutMode.sideBySide &&
+        indices.length == 2) {
+      return Row(
+        children: [
+          Expanded(child: _buildPaneWidget(indices[0])),
+          const SizedBox(width: 6),
+          Expanded(child: _buildPaneWidget(indices[1])),
+        ],
+      );
+    }
+    if (_coord.layoutMode == SplitLayoutMode.stacked && indices.length == 2) {
+      return Column(
+        children: [
+          Expanded(child: _buildPaneWidget(indices[0])),
+          const SizedBox(height: 6),
+          Expanded(child: _buildPaneWidget(indices[1])),
+        ],
+      );
+    }
+
+    // 2x2 grid (supports 2, 3, or 4 panes)
+    return Column(
+      children: [
+        Expanded(
+          child: Row(
+            children: [
+              Expanded(child: _buildPaneWidget(indices[0])),
+              if (indices.length > 1) ...[
+                const SizedBox(width: 6),
+                Expanded(child: _buildPaneWidget(indices[1])),
+              ],
+            ],
+          ),
+        ),
+        if (indices.length > 2) ...[
+          const SizedBox(height: 6),
+          Expanded(
+            child: Row(
+              children: [
+                Expanded(child: _buildPaneWidget(indices[2])),
+                if (indices.length > 3) ...[
+                  const SizedBox(width: 6),
+                  Expanded(child: _buildPaneWidget(indices[3])),
+                ] else
+                  const Expanded(child: SizedBox()),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildPaneWidget(int index) {
+    final pane = _coord.panes[index];
+    final session = _sessions[pane.paneId]!;
+    final isFocused = _coord.focusedIndex == index;
+    final trackpad = TrackpadController(emit: session.sendInput);
+
+    return GestureDetector(
+      onTapDown: (_) {
+        setState(() {
+          _coord.focusPane(index, onQualityUpdate: _sendQualityToPane);
+        });
+      },
+      child: Container(
+        decoration: BoxDecoration(
+          color: Colors.black,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: isFocused ? PocketDeskTheme.accent : const Color(0x26FFFFFF),
+            width: isFocused ? 2.0 : 1.0,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: Listener(
+                behavior: HitTestBehavior.opaque,
+                onPointerSignal: (s) {
+                  if (s is PointerScrollEvent) {
+                    session.sendInput({
+                      'type': 'scroll',
+                      'dx': -s.scrollDelta.dx * 0.04,
+                      'dy': -s.scrollDelta.dy * 0.04,
+                    });
+                  }
+                },
+                onPointerDown: (e) {
+                  if (!isFocused) {
+                    setState(() {
+                      _coord.focusPane(index,
+                          onQualityUpdate: _sendQualityToPane);
+                    });
+                  }
+                  if (_inputMode == PointerInputMode.trackpad) {
+                    trackpad.onPointerDown(e.pointer, e.localPosition);
+                  }
+                },
+                onPointerMove: (e) {
+                  if (_inputMode == PointerInputMode.trackpad) {
+                    trackpad.onPointerMove(e.pointer, e.localPosition);
+                  }
+                },
+                onPointerUp: (e) {
+                  if (_inputMode == PointerInputMode.trackpad) {
+                    trackpad.onPointerUp(e.pointer);
+                  }
+                },
+                onPointerCancel: (e) => trackpad.onPointerCancel(e.pointer),
+                child: Center(
+                  child: AspectRatio(
+                    aspectRatio: 16 / 9,
+                    child: RTCVideoView(
+                      session.renderer,
+                      objectFit:
+                          RTCVideoViewObjectFit.RTCVideoViewObjectFitContain,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              top: 6,
+              left: 6,
+              right: 6,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: const Color(0xBF141821),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.circle,
+                      size: 8,
+                      color: isFocused
+                          ? PocketDeskTheme.accent
+                          : Colors.white38,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '${pane.host.name} · ${isFocused ? "60fps" : "12fps"} · ${_statuses[pane.paneId] ?? ""}',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                    ),
+                    if (_coord.panes.length > 1)
+                      InkWell(
+                        onTap: () {
+                          final nextIdx = (index + 1) % _coord.panes.length;
+                          setState(() => _coord.swapPanes(index, nextIdx));
+                        },
+                        child: const Padding(
+                          padding: EdgeInsets.all(4),
+                          child: Icon(Icons.swap_horiz, size: 15),
+                        ),
+                      ),
+                    InkWell(
+                      onTap: () => setState(() {
+                        _coord.toggleMaximize(index,
+                            onQualityUpdate: _sendQualityToPane);
+                      }),
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: Icon(
+                          _coord.maximizedIndex == index
+                              ? Icons.fullscreen_exit
+                              : Icons.fullscreen,
+                          size: 15,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

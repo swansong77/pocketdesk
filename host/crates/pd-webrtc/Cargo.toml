@@ -1,0 +1,19 @@
+[package]
+name = "pd-webrtc"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+bytes.workspace = true
+pd-capture = { path = "../pd-capture" }
+pd-encode = { path = "../pd-encode" }
+pd-input = { path = "../pd-input" }
+pd-protocol = { path = "../pd-protocol" }
+pd-system = { path = "../pd-system" }
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+webrtc.workspace = true

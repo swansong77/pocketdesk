@@ -1,0 +1,436 @@
+pub mod framing;
+pub mod mdns;
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use anyhow::Result;
+use pd_capture::create_default_capturer;
+use pd_input::create_default_injector;
+use pd_protocol::auth::{
+    random_nonce_b64, sha256_hex, unix_timestamp_now, verify_auth_client, verify_pair_request,
+    verify_sdp_envelope, verify_wol_request, PROTOCOL_VERSION,
+};
+use pd_protocol::{DeviceIdentity, PeerRecord, ReplayGuard, SignalingMessage};
+use pd_system::{current_os_name, send_magic_packet, PeerStore};
+use pd_webrtc::HostWebRtcSession;
+use rcgen::generate_simple_self_signed;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{mpsc, Mutex, RwLock};
+use tokio_rustls::TlsAcceptor;
+
+use crate::framing::{read_msg, write_msg};
+
+#[derive(Debug, Clone)]
+pub struct ActivePairToken {
+    pub token_b64: String,
+    pub expires_at: i64,
+}
+
+#[derive(Clone)]
+pub struct SignalingState {
+    pub identity: DeviceIdentity,
+    pub store: PeerStore,
+    pub pair_token: Arc<RwLock<Option<ActivePairToken>>>,
+    pub replay_guard: Arc<Mutex<ReplayGuard>>,
+    pub headless_proxy_only: bool,
+}
+
+impl SignalingState {
+    pub fn rotate_pair_token(&self, ttl_secs: i64) -> ActivePairToken {
+        let tok = ActivePairToken {
+            token_b64: random_nonce_b64(16),
+            expires_at: unix_timestamp_now() + ttl_secs,
+        };
+        if let Ok(mut guard) = self.pair_token.try_write() {
+            *guard = Some(tok.clone());
+        }
+        tok
+    }
+}
+
+pub struct TlsContext {
+    pub acceptor: TlsAcceptor,
+    pub cert_fingerprint_hex: String,
+}
+
+pub fn build_ephemeral_tls() -> Result<TlsContext> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let certified = generate_simple_self_signed(vec!["pocketdesk.local".to_string()])?;
+    let cert_der = certified.cert.der().clone();
+    let fp_hex = sha256_hex(cert_der.as_ref());
+    let key_der = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
+        certified.key_pair.serialize_der(),
+    ));
+    let certs: Vec<CertificateDer<'static>> = vec![cert_der];
+
+    let server_config = rustls::ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(certs, key_der)?;
+    let acceptor = TlsAcceptor::from(Arc::new(server_config));
+    Ok(TlsContext {
+        acceptor,
+        cert_fingerprint_hex: fp_hex,
+    })
+}
+
+pub async fn run_signaling_server(
+    bind_addr: SocketAddr,
+    state: SignalingState,
+) -> Result<()> {
+    let tls = build_ephemeral_tls()?;
+    let listener = TcpListener::bind(bind_addr).await?;
+    tracing::info!(
+        "PocketDesk signaling listening on {} (TLS fp: {}...)",
+        bind_addr,
+        &tls.cert_fingerprint_hex[..12]
+    );
+    run_signaling_listener(listener, tls, state).await
+}
+
+pub async fn run_signaling_listener(
+    listener: TcpListener,
+    tls: TlsContext,
+    state: SignalingState,
+) -> Result<()> {
+    loop {
+        let (stream, peer_addr) = listener.accept().await?;
+        let acceptor = tls.acceptor.clone();
+        let fp = tls.cert_fingerprint_hex.clone();
+        let st = state.clone();
+        tokio::spawn(async move {
+            if let Err(err) = handle_connection(stream, peer_addr, acceptor, fp, st).await {
+                tracing::debug!("signaling session {peer_addr} ended: {err}");
+            }
+        });
+    }
+}
+
+async fn handle_connection(
+    tcp: TcpStream,
+    peer_addr: SocketAddr,
+    acceptor: TlsAcceptor,
+    tls_fp: String,
+    state: SignalingState,
+) -> Result<()> {
+    let mut tls_stream = acceptor.accept(tcp).await?;
+    let Some(first) = read_msg(&mut tls_stream).await? else {
+        return Ok(());
+    };
+
+    match first {
+        SignalingMessage::HealthPing { ts_unix_ms } => {
+            let pong = SignalingMessage::HealthPong {
+                host_id: state.identity.device_id,
+                name: state.identity.name.clone(),
+                os: current_os_name().to_string(),
+                ts_unix_ms,
+            };
+            write_msg(&mut tls_stream, &pong).await?;
+            return Ok(());
+        }
+        SignalingMessage::PairRequest {
+            v,
+            client_id,
+            client_name,
+            client_pub_b64,
+            pair_token,
+            signature,
+        } => {
+            if v != PROTOCOL_VERSION {
+                write_msg(
+                    &mut tls_stream,
+                    &SignalingMessage::PairRejected {
+                        reason: format!("unsupported version {v}"),
+                    },
+                )
+                .await?;
+                return Ok(());
+            }
+
+            let active = state.pair_token.read().await.clone();
+            let valid_token = active
+                .as_ref()
+                .map(|t| t.token_b64 == pair_token && t.expires_at >= unix_timestamp_now())
+                .unwrap_or(false);
+
+            if !valid_token {
+                write_msg(
+                    &mut tls_stream,
+                    &SignalingMessage::PairRejected {
+                        reason: "invalid or expired pairing token".into(),
+                    },
+                )
+                .await?;
+                return Ok(());
+            }
+
+            if verify_pair_request(
+                &client_pub_b64,
+                &pair_token,
+                &tls_fp,
+                state.identity.device_id,
+                client_id,
+                &signature,
+            )
+            .is_err()
+            {
+                write_msg(
+                    &mut tls_stream,
+                    &SignalingMessage::PairRejected {
+                        reason: "invalid Ed25519 pairing signature".into(),
+                    },
+                )
+                .await?;
+                return Ok(());
+            }
+
+            let peer = PeerRecord {
+                device_id: client_id,
+                name: client_name.clone(),
+                ed25519_pub_b64: client_pub_b64,
+                mac_addrs: vec![],
+                lan_addrs: vec![peer_addr.ip().to_string()],
+                tailscale_ip: None,
+                magic_dns: None,
+                paired_at_unix: unix_timestamp_now(),
+            };
+            state.store.upsert_peer(peer)?;
+            // Single-use pairing token: clear after successful pairing.
+            *state.pair_token.write().await = None;
+
+            let host_sig = state.identity.sign_pair_request(
+                &pair_token,
+                &tls_fp,
+                state.identity.device_id,
+            );
+            write_msg(
+                &mut tls_stream,
+                &SignalingMessage::PairAck {
+                    v: PROTOCOL_VERSION,
+                    host_id: state.identity.device_id,
+                    host_name: state.identity.name.clone(),
+                    host_pub_b64: state.identity.public_key_b64(),
+                    accepted: true,
+                    signature: host_sig,
+                },
+            )
+            .await?;
+            tracing::info!("Paired new client '{client_name}' ({client_id}) from {peer_addr}");
+            return Ok(());
+        }
+        SignalingMessage::AuthHello {
+            v,
+            client_id,
+            client_nonce,
+        } => {
+            if v != PROTOCOL_VERSION {
+                write_msg(
+                    &mut tls_stream,
+                    &SignalingMessage::AuthRejected {
+                        reason: "unsupported protocol version".into(),
+                    },
+                )
+                .await?;
+                return Ok(());
+            }
+            let Some(peer) = state.store.get_peer(&client_id) else {
+                tracing::warn!("Rejected unpaired client {client_id} from {peer_addr}");
+                write_msg(
+                    &mut tls_stream,
+                    &SignalingMessage::AuthRejected {
+                        reason: "device is not paired".into(),
+                    },
+                )
+                .await?;
+                return Ok(());
+            };
+
+            let host_nonce = random_nonce_b64(32);
+            let host_sig = state
+                .identity
+                .sign_auth_host(&client_nonce, &host_nonce, &tls_fp);
+            write_msg(
+                &mut tls_stream,
+                &SignalingMessage::AuthChallenge {
+                    v: PROTOCOL_VERSION,
+                    host_id: state.identity.device_id,
+                    host_nonce: host_nonce.clone(),
+                    signature: host_sig,
+                },
+            )
+            .await?;
+
+            let Some(SignalingMessage::AuthVerify { signature }) =
+                read_msg(&mut tls_stream).await?
+            else {
+                return Ok(());
+            };
+
+            if verify_auth_client(
+                &peer.ed25519_pub_b64,
+                &client_nonce,
+                &host_nonce,
+                &tls_fp,
+                &signature,
+            )
+            .is_err()
+            {
+                write_msg(
+                    &mut tls_stream,
+                    &SignalingMessage::AuthRejected {
+                        reason: "client signature verification failed".into(),
+                    },
+                )
+                .await?;
+                return Ok(());
+            }
+
+            write_msg(
+                &mut tls_stream,
+                &SignalingMessage::AuthOk {
+                    host_name: state.identity.name.clone(),
+                    os: current_os_name().to_string(),
+                },
+            )
+            .await?;
+
+            handle_authenticated_session(
+                &mut tls_stream,
+                &state,
+                &peer,
+                &client_nonce,
+                &host_nonce,
+            )
+            .await?;
+        }
+        _ => {
+            write_msg(
+                &mut tls_stream,
+                &SignalingMessage::AuthRejected {
+                    reason: "authentication required".into(),
+                },
+            )
+            .await?;
+        }
+    }
+
+    Ok(())
+}
+
+async fn handle_authenticated_session<S>(
+    stream: &mut S,
+    state: &SignalingState,
+    peer: &PeerRecord,
+    client_nonce: &str,
+    host_nonce: &str,
+) -> Result<()>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let mut webrtc_session: Option<HostWebRtcSession> = None;
+    let (ice_tx, mut ice_rx) = mpsc::channel::<(String, Option<String>, Option<u16>)>(32);
+
+    loop {
+        tokio::select! {
+            Some((candidate, sdp_mid, sdp_mline_index)) = ice_rx.recv() => {
+                write_msg(
+                    stream,
+                    &SignalingMessage::IceCandidate {
+                        candidate,
+                        sdp_mid,
+                        sdp_mline_index,
+                    },
+                ).await?;
+            }
+            incoming = read_msg(stream) => {
+                let Some(msg) = incoming? else {
+                    break;
+                };
+                match msg {
+                    SignalingMessage::WakeRequest(req) => {
+                        let mut guard = state.replay_guard.lock().await;
+                        let ack = match verify_wol_request(
+                            &req,
+                            &peer.ed25519_pub_b64,
+                            unix_timestamp_now(),
+                            &mut guard,
+                        ) {
+                            Ok(()) => {
+                                match send_magic_packet(&req.target_mac, &req.broadcast_ip, 9) {
+                                    Ok(()) => SignalingMessage::WakeAck {
+                                        dispatched: true,
+                                        target_mac: req.target_mac,
+                                        message: "Magic packet broadcast on local LAN".into(),
+                                    },
+                                    Err(e) => SignalingMessage::WakeAck {
+                                        dispatched: false,
+                                        target_mac: req.target_mac,
+                                        message: format!("WoL send failed: {e}"),
+                                    },
+                                }
+                            }
+                            Err(e) => SignalingMessage::WakeAck {
+                                dispatched: false,
+                                target_mac: req.target_mac,
+                                message: format!("WoL rejected: {e}"),
+                            },
+                        };
+                        write_msg(stream, &ack).await?;
+                    }
+                    SignalingMessage::SdpOffer { sdp, dtls_fingerprint, signature } => {
+                        if state.headless_proxy_only {
+                            write_msg(stream, &SignalingMessage::AuthRejected {
+                                reason: "host is running in headless WoL proxy mode".into(),
+                            }).await?;
+                            continue;
+                        }
+                        if verify_sdp_envelope(
+                            &peer.ed25519_pub_b64,
+                            client_nonce,
+                            host_nonce,
+                            &dtls_fingerprint,
+                            &sdp,
+                            &signature,
+                        ).is_err() {
+                            write_msg(stream, &SignalingMessage::AuthRejected {
+                                reason: "SDP signature invalid".into(),
+                            }).await?;
+                            continue;
+                        }
+                        let sess = HostWebRtcSession::create(
+                            create_default_capturer(),
+                            create_default_injector(),
+                            ice_tx.clone(),
+                        ).await?;
+                        let (answer_sdp, answer_fp) = sess.accept_offer_create_answer(&sdp).await?;
+                        let answer_sig = state.identity.sign_sdp_envelope(
+                            client_nonce,
+                            host_nonce,
+                            &answer_fp,
+                            &answer_sdp,
+                        );
+                        write_msg(stream, &SignalingMessage::SdpAnswer {
+                            sdp: answer_sdp,
+                            dtls_fingerprint: answer_fp,
+                            signature: answer_sig,
+                        }).await?;
+                        webrtc_session = Some(sess);
+                    }
+                    SignalingMessage::IceCandidate { candidate, sdp_mid, sdp_mline_index } => {
+                        if let Some(sess) = webrtc_session.as_ref() {
+                            let _ = sess.add_ice_candidate(candidate, sdp_mid, sdp_mline_index).await;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    if let Some(sess) = webrtc_session {
+        sess.close().await;
+    }
+    Ok(())
+}
