@@ -3,11 +3,12 @@ set -euo pipefail
 
 # PocketDesk Host Agent installer for macOS & Linux.
 # Usage:
-#   ./scripts/install-host.sh [--prefix /usr/local/bin] [--proxy-service] [--skip-tests]
+#   ./scripts/install-host.sh [--prefix /usr/local/bin] [--app-dir /Applications] [--proxy-service] [--skip-tests]
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOST_DIR="$ROOT_DIR/host"
 PREFIX="/usr/local/bin"
+APP_DIR="${POCKETDESK_APPS_DIR:-/Applications}"
 INSTALL_PROXY_SERVICE=0
 SKIP_TESTS=0
 CARGO_BIN="${CARGO_HOME:-$HOME/.cargo}/bin/cargo"
@@ -16,6 +17,10 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --prefix)
       PREFIX="$2"
+      shift 2
+      ;;
+    --app-dir)
+      APP_DIR="$2"
       shift 2
       ;;
     --proxy-service)
@@ -72,8 +77,8 @@ fi
 
 OS_NAME="$(uname -s)"
 if [[ "$OS_NAME" == "Darwin" ]]; then
-  APP_DIR="/Applications/PocketDesk Host.app"
-  APP_BIN="$APP_DIR/Contents/MacOS/pd-agent"
+  APP_BUNDLE="$APP_DIR/PocketDesk Host.app"
+  APP_BIN="$APP_BUNDLE/Contents/MacOS/pd-agent"
   TMP_PLIST="$(mktemp)"
   cat > "$TMP_PLIST" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -95,17 +100,18 @@ if [[ "$OS_NAME" == "Darwin" ]]; then
 </dict>
 </plist>
 EOF
-  if [[ -w "/Applications" ]]; then
-    mkdir -p "$APP_DIR/Contents/MacOS"
+  mkdir -p "$APP_DIR" 2>/dev/null || true
+  if [[ -w "$APP_DIR" ]]; then
+    mkdir -p "$APP_BUNDLE/Contents/MacOS"
     cp "$PREFIX/pd-agent" "$APP_BIN"
     chmod 0755 "$APP_BIN"
-    cp "$TMP_PLIST" "$APP_DIR/Contents/Info.plist"
-    codesign --force --deep --sign - "$APP_DIR" >/dev/null 2>&1 || true
+    cp "$TMP_PLIST" "$APP_BUNDLE/Contents/Info.plist"
+    codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
   else
-    sudo mkdir -p "$APP_DIR/Contents/MacOS"
+    sudo mkdir -p "$APP_BUNDLE/Contents/MacOS"
     sudo install -m 0755 "$PREFIX/pd-agent" "$APP_BIN"
-    sudo install -m 0644 "$TMP_PLIST" "$APP_DIR/Contents/Info.plist"
-    sudo codesign --force --deep --sign - "$APP_DIR" >/dev/null 2>&1 || true
+    sudo install -m 0644 "$TMP_PLIST" "$APP_BUNDLE/Contents/Info.plist"
+    sudo codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
   fi
   rm -f "$TMP_PLIST"
   if [[ -w "$PREFIX" ]]; then
@@ -113,7 +119,7 @@ EOF
   else
     sudo ln -sf "$APP_BIN" "$PREFIX/pd-agent"
   fi
-  echo "==> Wrapped macOS Host bundle: $APP_DIR"
+  echo "==> Wrapped macOS Host bundle: $APP_BUNDLE"
 fi
 
 echo "==> Running host setup diagnostics..."
@@ -150,7 +156,7 @@ EOF
   fi
 elif [[ "$OS_NAME" == "Darwin" ]]; then
   echo ""
-  echo "[NOTE] Grant permissions to Terminal.app (for CLI runs) and '/Applications/PocketDesk Host.app' in System Settings -> Privacy & Security:"
+  echo "[NOTE] Grant permissions to Terminal.app (for CLI runs) and '$APP_DIR/PocketDesk Host.app' in System Settings -> Privacy & Security:"
   echo "  1. Screen & System Audio Recording"
   echo "  2. Accessibility"
   echo "  3. Local Network"

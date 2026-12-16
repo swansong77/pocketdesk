@@ -5,12 +5,13 @@
 # One-liner usage:
 #   irm https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup-windows.ps1 | iex
 # Parameterized usage:
-#   .\scripts\setup-windows.ps1 -Role Both -ConfigureFirewall -StartServe
+#   .\scripts\setup-windows.ps1 -Role Both -InstallDir D:\Apps\PocketDesk -ConfigureFirewall -StartServe
 
 [CmdletBinding()]
 param(
     [ValidateSet("", "Host", "Client", "Both", "Proxy", "Doctor")]
     [string]$Role = "",
+    [string]$InstallDir = "",
     [switch]$SkipTailscale,
     [switch]$ConfigureFirewall,
     [switch]$Tray,
@@ -23,12 +24,54 @@ param(
 
 $ErrorActionPreference = "Stop"
 $Repo = "swansong77/pocketdesk"
-$InstallRoot = Join-Path $env:LOCALAPPDATA "PocketDesk"
+$DefaultInstallRoot = Join-Path $env:LOCALAPPDATA "PocketDesk"
+$InstallMetaDir = Join-Path $env:APPDATA "PocketDesk"
+$InstallRootFile = Join-Path $InstallMetaDir "install-root.txt"
+$InstallRoot = $DefaultInstallRoot
 $BinDir = Join-Path $InstallRoot "bin"
 $ClientDir = Join-Path $InstallRoot "client"
 $SrcDir = Join-Path $InstallRoot "src"
 $ExePath = Join-Path $BinDir "pd-agent.exe"
 $ClientExePath = Join-Path $ClientDir "pocketdesk_client.exe"
+
+function Resolve-InstallRoot([string]$SelectedRole) {
+    if ($SelectedRole -eq "Doctor") {
+        if ($InstallDir -ne "") {
+            $script:InstallRoot = $InstallDir
+        } elseif (Test-Path $InstallRootFile) {
+            $saved = (Get-Content -Path $InstallRootFile -Raw).Trim()
+            if ($saved) { $script:InstallRoot = $saved }
+        }
+    } elseif ($InstallDir -ne "") {
+        $script:InstallRoot = $InstallDir
+    } elseif (-not $Yes -and [Environment]::UserInteractive) {
+        Write-Host ""
+        Write-Host "Installation Location:"
+        Write-Host "  1) Standard path ($DefaultInstallRoot)"
+        Write-Host "  2) Custom folder (e.g. D:\Apps\PocketDesk)"
+        Write-Host ""
+        $loc = Read-Host "Select install location [1-2, default 1]"
+        if ($loc -eq "2") {
+            $custom = Read-Host "Enter custom installation directory"
+            if ([string]::IsNullOrWhiteSpace($custom)) {
+                throw "Custom installation directory cannot be empty."
+            }
+            $script:InstallRoot = $custom.Trim().TrimEnd('\', '/')
+        }
+    }
+
+    $script:BinDir = Join-Path $script:InstallRoot "bin"
+    $script:ClientDir = Join-Path $script:InstallRoot "client"
+    $script:SrcDir = Join-Path $script:InstallRoot "src"
+    $script:ExePath = Join-Path $script:BinDir "pd-agent.exe"
+    $script:ClientExePath = Join-Path $script:ClientDir "pocketdesk_client.exe"
+
+    if ($SelectedRole -ne "Doctor") {
+        New-Item -ItemType Directory -Force -Path $InstallMetaDir | Out-Null
+        Set-Content -Path $InstallRootFile -Value $script:InstallRoot -NoNewline
+        Write-Step "Install location: $script:InstallRoot"
+    }
+}
 
 function Write-Step([string]$msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
 function Write-Ok([string]$msg)   { Write-Host "  [OK] $msg" -ForegroundColor Green }
@@ -299,6 +342,7 @@ function Invoke-Doctor {
 }
 
 $ChosenRole = Select-SetupRole
+Resolve-InstallRoot $ChosenRole
 if ($ChosenRole -eq "Doctor") {
     Invoke-Doctor
     exit 0

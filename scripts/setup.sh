@@ -19,7 +19,9 @@ set -euo pipefail
 #   --from-source                           Build binaries from source instead of GitHub Releases
 #   --start                                 Launch `pd-agent --setup-check --serve --print-qr` after install
 #   --doctor                                Alias for `--role doctor` (verify Tailscale, host, client, perms)
-#   --prefix <dir>                          Host binary install directory (default: /usr/local/bin)
+#   --install-dir <dir>                     Custom base directory for binaries, apps/client & source (e.g. external SSD)
+#   --prefix <dir>                          Host binary install directory (default: /usr/local/bin or <install-dir>/bin)
+#   --apps-dir <dir>                        App/client install directory (default: /Applications or ~/.local/opt)
 #   -y, --yes                               Accept defaults without interactive prompts
 #   -h, --help                              Show this help text
 
@@ -34,9 +36,12 @@ GET_IOS=0
 FROM_SOURCE=0
 START_HOST=0
 AUTO_YES=0
-PREFIX="${POCKETDESK_PREFIX:-/usr/local/bin}"
-SRC_DIR="${POCKETDESK_DIR:-$HOME/.pocketdesk}"
+INSTALL_DIR="${POCKETDESK_INSTALL_DIR:-}"
+PREFIX="${POCKETDESK_PREFIX:-}"
+APPS_DIR="${POCKETDESK_APPS_DIR:-}"
+SRC_DIR="${POCKETDESK_DIR:-}"
 DOWNLOADS_DIR="${POCKETDESK_DOWNLOADS:-$HOME/Downloads}"
+CONFIG_PATHS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/pocketdesk/install-paths"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -57,10 +62,12 @@ while [[ $# -gt 0 ]]; do
     --ios)             GET_IOS=1; shift ;;
     --from-source)     FROM_SOURCE=1; shift ;;
     --start)           START_HOST=1; shift ;;
-    --prefix)          PREFIX="${2:-/usr/local/bin}"; shift 2 ;;
+    --install-dir)     INSTALL_DIR="${2:-}"; shift 2 ;;
+    --prefix)          PREFIX="${2:-}"; shift 2 ;;
+    --apps-dir)        APPS_DIR="${2:-}"; shift 2 ;;
     -y|--yes)          AUTO_YES=1; shift ;;
     -h|--help)
-      sed -n '4,25p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' || true
+      sed -n '4,27p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' || true
       exit 0
       ;;
     *)
@@ -112,6 +119,79 @@ choose_role_interactive() {
     5) ROLE="doctor" ;;
     *) echo "Invalid selection: $choice" >&2; exit 1 ;;
   esac
+}
+
+expand_tilde() {
+  local p="$1"
+  if [[ "$p" == "~" ]]; then
+    printf '%s\n' "$HOME"
+  elif [[ "$p" == ~/* ]]; then
+    printf '%s\n' "$HOME/${p#~/}"
+  else
+    printf '%s\n' "$p"
+  fi
+}
+
+resolve_install_paths() {
+  if [[ "$ROLE" == "doctor" ]]; then
+    if [[ -z "$INSTALL_DIR" && -z "$PREFIX" && -z "$APPS_DIR" && -f "$CONFIG_PATHS_FILE" ]]; then
+      local saved_prefix="" saved_apps=""
+      # shellcheck disable=SC1090
+      source "$CONFIG_PATHS_FILE" || true
+      PREFIX="${saved_prefix:-/usr/local/bin}"
+      if [[ "$OS_RAW" == "Darwin" ]]; then
+        APPS_DIR="${saved_apps:-/Applications}"
+      else
+        APPS_DIR="${saved_apps:-$HOME/.local/opt}"
+      fi
+    fi
+  elif [[ -z "$INSTALL_DIR" && -z "$PREFIX" && -z "$APPS_DIR" && -t 0 && "$AUTO_YES" -eq 0 ]]; then
+    local default_apps="/Applications"
+    if [[ "$OS_RAW" != "Darwin" ]]; then
+      default_apps="$HOME/.local/opt"
+    fi
+    echo ""
+    echo "Installation Location:"
+    echo "  1) Standard paths (bin: /usr/local/bin, apps/client: $default_apps)"
+    echo "  2) Custom folder  (e.g. external drive or ~/PocketDesk — no root /Applications needed)"
+    echo ""
+    read -r -p "Select install location [1-2, default 1]: " loc_choice
+    if [[ "${loc_choice:-1}" == "2" ]]; then
+      read -r -p "Enter custom installation directory: " custom_input
+      custom_input="$(expand_tilde "${custom_input:-}")"
+      if [[ -z "$custom_input" ]]; then
+        echo "Error: custom installation directory cannot be empty." >&2
+        exit 1
+      fi
+      INSTALL_DIR="${custom_input%/}"
+    fi
+  fi
+
+  if [[ -n "$INSTALL_DIR" ]]; then
+    INSTALL_DIR="$(expand_tilde "$INSTALL_DIR")"
+    INSTALL_DIR="${INSTALL_DIR%/}"
+    PREFIX="${PREFIX:-$INSTALL_DIR/bin}"
+    APPS_DIR="${APPS_DIR:-$INSTALL_DIR}"
+    SRC_DIR="${SRC_DIR:-$INSTALL_DIR/src}"
+  else
+    PREFIX="${PREFIX:-/usr/local/bin}"
+    if [[ "$OS_RAW" == "Darwin" ]]; then
+      APPS_DIR="${APPS_DIR:-/Applications}"
+    else
+      APPS_DIR="${APPS_DIR:-$HOME/.local/opt}"
+    fi
+    SRC_DIR="${SRC_DIR:-$HOME/.pocketdesk}"
+  fi
+
+  PREFIX="$(expand_tilde "$PREFIX")"
+  APPS_DIR="$(expand_tilde "$APPS_DIR")"
+  SRC_DIR="$(expand_tilde "$SRC_DIR")"
+
+  if [[ "$ROLE" != "doctor" ]]; then
+    mkdir -p "$(dirname "$CONFIG_PATHS_FILE")"
+    printf 'saved_prefix=%q\nsaved_apps=%q\n' "$PREFIX" "$APPS_DIR" > "$CONFIG_PATHS_FILE"
+    log "Install paths -> bin: $PREFIX | apps/client: $APPS_DIR"
+  fi
 }
 
 find_tailscale_bin() {
@@ -303,8 +383,8 @@ EOF
       mode_flag="--serve"
     fi
     local agent_bin="$PREFIX/pd-agent"
-    if [[ -x "/Applications/PocketDesk Host.app/Contents/MacOS/pd-agent" ]]; then
-      agent_bin="/Applications/PocketDesk Host.app/Contents/MacOS/pd-agent"
+    if [[ -x "$APPS_DIR/PocketDesk Host.app/Contents/MacOS/pd-agent" ]]; then
+      agent_bin="$APPS_DIR/PocketDesk Host.app/Contents/MacOS/pd-agent"
     fi
     mkdir -p "$HOME/Library/LaunchAgents"
     cat > "$plist" <<EOF
@@ -335,7 +415,7 @@ wrap_macos_host_app() {
   if [[ "$OS_RAW" != "Darwin" || ! -x "$PREFIX/pd-agent" ]]; then
     return 0
   fi
-  local app_dir="/Applications/PocketDesk Host.app"
+  local app_dir="$APPS_DIR/PocketDesk Host.app"
   local app_bin="$app_dir/Contents/MacOS/pd-agent"
   local plist="$app_dir/Contents/Info.plist"
   local tmp_plist
@@ -360,7 +440,8 @@ wrap_macos_host_app() {
 </dict>
 </plist>
 EOF
-  if [[ -w "/Applications" ]]; then
+  mkdir -p "$APPS_DIR" 2>/dev/null || true
+  if [[ -w "$APPS_DIR" ]]; then
     mkdir -p "$app_dir/Contents/MacOS"
     cp "$PREFIX/pd-agent" "$app_bin"
     chmod 0755 "$app_bin"
@@ -391,7 +472,7 @@ guide_macos_permissions() {
   if printf '%s' "$check_out" | grep -q "ACTION NEEDED"; then
     warn "macOS requires Screen Recording & Accessibility approval:"
     echo "       • If running from Terminal: add your Terminal app (Terminal.app / iTerm.app) in System Settings."
-    echo "       • If running PocketDesk Host.app / background service: click '+' and pick '/Applications/PocketDesk Host.app'."
+    echo "       • If running PocketDesk Host.app / background service: click '+' and pick '$APPS_DIR/PocketDesk Host.app'."
     if confirm "Open macOS System Settings -> Privacy & Security now?"; then
       open "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture" >/dev/null 2>&1 || true
       open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" >/dev/null 2>&1 || true
@@ -426,7 +507,7 @@ install_host() {
 
   if [[ "$installed" -eq 0 ]]; then
     ensure_repo_clone
-    "$SRC_DIR/scripts/install-host.sh" --prefix "$PREFIX" --skip-tests
+    "$SRC_DIR/scripts/install-host.sh" --prefix "$PREFIX" --app-dir "$APPS_DIR" --skip-tests
   fi
 
   wrap_macos_host_app
@@ -458,15 +539,17 @@ install_desktop_client() {
       local app_src
       app_src="$(find "$tmp_dir/out" -maxdepth 2 -name "*.app" | head -n 1)"
       if [[ -n "$app_src" ]]; then
-        rm -rf "/Applications/PocketDesk.app" 2>/dev/null || sudo rm -rf "/Applications/PocketDesk.app"
-        if [[ -w "/Applications" ]]; then
-          cp -R "$app_src" "/Applications/PocketDesk.app"
-          xattr -dr com.apple.quarantine "/Applications/PocketDesk.app" 2>/dev/null || true
+        local target_app="$APPS_DIR/PocketDesk.app"
+        mkdir -p "$APPS_DIR" 2>/dev/null || true
+        rm -rf "$target_app" 2>/dev/null || sudo rm -rf "$target_app"
+        if [[ -w "$APPS_DIR" ]]; then
+          cp -R "$app_src" "$target_app"
+          xattr -dr com.apple.quarantine "$target_app" 2>/dev/null || true
         else
-          sudo cp -R "$app_src" "/Applications/PocketDesk.app"
-          sudo xattr -dr com.apple.quarantine "/Applications/PocketDesk.app" 2>/dev/null || true
+          sudo cp -R "$app_src" "$target_app"
+          sudo xattr -dr com.apple.quarantine "$target_app" 2>/dev/null || true
         fi
-        ok "Installed client to /Applications/PocketDesk.app"
+        ok "Installed client to $target_app"
       else
         fail "No .app bundle found inside $asset"
       fi
@@ -478,12 +561,15 @@ install_desktop_client() {
   elif [[ "$OS_RAW" == "Linux" && "$ARCH_RAW" == "x86_64" ]]; then
     local asset="pocketdesk-client-linux-x86_64.tar.gz"
     local url="https://github.com/$REPO/releases/latest/download/$asset"
-    local install_dir="$HOME/.local/opt/pocketdesk-client"
+    local install_dir="$APPS_DIR/pocketdesk-client"
     if curl -fsSL "$url" -o "$tmp_dir/$asset"; then
       rm -rf "$install_dir"
-      mkdir -p "$install_dir" "$HOME/.local/bin" "$HOME/.local/share/applications"
+      mkdir -p "$install_dir" "$PREFIX" "$HOME/.local/bin" "$HOME/.local/share/applications" 2>/dev/null || mkdir -p "$install_dir" "$HOME/.local/bin" "$HOME/.local/share/applications"
       tar -xzf "$tmp_dir/$asset" -C "$install_dir"
       ln -sf "$install_dir/pocketdesk_client" "$HOME/.local/bin/pocketdesk_client"
+      if [[ -w "$PREFIX" ]]; then
+        ln -sf "$install_dir/pocketdesk_client" "$PREFIX/pocketdesk_client"
+      fi
       cat > "$HOME/.local/share/applications/pocketdesk.desktop" <<EOF
 [Desktop Entry]
 Type=Application
@@ -561,27 +647,38 @@ print(f"       State={state} IP={ip4} MagicDNS={dns} OnlinePeers={len(peers)}")
     warn "Tailscale is not installed."
   fi
 
-  if command -v pd-agent >/dev/null 2>&1; then
-    ok "Host agent: $(command -v pd-agent)"
-    pd-agent --setup-check || true
-  elif [[ -x "$PREFIX/pd-agent" ]]; then
+  if [[ -x "$PREFIX/pd-agent" ]]; then
     ok "Host agent: $PREFIX/pd-agent"
     "$PREFIX/pd-agent" --setup-check || true
+  elif command -v pd-agent >/dev/null 2>&1; then
+    ok "Host agent: $(command -v pd-agent)"
+    pd-agent --setup-check || true
   else
     warn "pd-agent not installed."
   fi
 
-  if [[ "$OS_RAW" == "Darwin" && -d "/Applications/PocketDesk.app" ]]; then
-    ok "Desktop client: /Applications/PocketDesk.app"
-  elif [[ "$OS_RAW" == "Linux" && -x "$HOME/.local/bin/pocketdesk_client" ]]; then
-    ok "Desktop client: $HOME/.local/bin/pocketdesk_client"
-  else
-    warn "PocketDesk desktop client not installed in standard location."
+  if [[ "$OS_RAW" == "Darwin" ]]; then
+    if [[ -d "$APPS_DIR/PocketDesk.app" ]]; then
+      ok "Desktop client: $APPS_DIR/PocketDesk.app"
+    elif [[ -d "/Applications/PocketDesk.app" ]]; then
+      ok "Desktop client: /Applications/PocketDesk.app"
+    else
+      warn "PocketDesk desktop client not installed ($APPS_DIR/PocketDesk.app)."
+    fi
+  elif [[ "$OS_RAW" == "Linux" ]]; then
+    if [[ -x "$APPS_DIR/pocketdesk-client/pocketdesk_client" ]]; then
+      ok "Desktop client: $APPS_DIR/pocketdesk-client/pocketdesk_client"
+    elif [[ -x "$HOME/.local/bin/pocketdesk_client" ]]; then
+      ok "Desktop client: $HOME/.local/bin/pocketdesk_client"
+    else
+      warn "PocketDesk desktop client not installed ($APPS_DIR/pocketdesk-client)."
+    fi
   fi
   echo ""
 }
 
 choose_role_interactive
+resolve_install_paths
 
 if [[ "$ROLE" == "doctor" ]]; then
   run_doctor
@@ -616,16 +713,23 @@ fi
 run_doctor
 
 echo "Next steps:"
+local_agent_cmd="pd-agent"
+if ! command -v pd-agent >/dev/null 2>&1; then
+  local_agent_cmd="$PREFIX/pd-agent"
+  if [[ "$ROLE" == "host" || "$ROLE" == "both" || "$ROLE" == "proxy" ]]; then
+    echo "  • Add binary folder to PATH:     export PATH=\"$PREFIX:\$PATH\""
+  fi
+fi
 if [[ "$ROLE" == "host" || "$ROLE" == "both" ]]; then
-  echo "  • Start hosting + show QR code:  pd-agent --setup-check --serve --print-qr"
+  echo "  • Start hosting + show QR code:  $local_agent_cmd --setup-check --serve --print-qr"
 elif [[ "$ROLE" == "proxy" ]]; then
-  echo "  • Show WoL Proxy QR code:        pd-agent --headless-proxy --port 47989 --print-qr"
+  echo "  • Show WoL Proxy QR code:        $local_agent_cmd --headless-proxy --port 47989 --print-qr"
 fi
 if [[ "$ROLE" == "client" || "$ROLE" == "both" ]]; then
   if [[ "$OS_RAW" == "Darwin" ]]; then
-    echo "  • Open PocketDesk Client:        open /Applications/PocketDesk.app"
+    echo "  • Open PocketDesk Client:        open \"$APPS_DIR/PocketDesk.app\""
   else
-    echo "  • Launch PocketDesk Client:      pocketdesk_client"
+    echo "  • Launch PocketDesk Client:      \"$APPS_DIR/pocketdesk-client/pocketdesk_client\""
   fi
 fi
 

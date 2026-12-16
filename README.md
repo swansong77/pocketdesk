@@ -68,18 +68,18 @@ irm https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup-w
 ```
 Or non-interactively:
 ```powershell
-# Host + Client + Tailscale + Firewall + Start Hosting
-.\scripts\setup-windows.ps1 -Role Both -ConfigureFirewall -StartServe
+# Host + Client + Tailscale + Custom Folder + Firewall + Start Hosting
+.\scripts\setup-windows.ps1 -Role Both -InstallDir D:\Apps\PocketDesk -ConfigureFirewall -StartServe
 .\scripts\setup-windows.ps1 -Role Doctor
 ```
 
 **macOS / Linux (Host, Client, Both, WoL Proxy, Android/iOS + Tailscale):**
 ```bash
-# Interactive one-stop setup (Host / Client / Both / Proxy / Doctor + Tailscale)
+# Interactive one-stop setup (lets you choose Role + Standard vs Custom install folder)
 curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash
 
-# Non-interactive examples:
-curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash -s -- --role both --firewall --yes
+# Non-interactive examples (including custom external-drive install location):
+curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash -s -- --role both --install-dir /Volumes/SamsungT7/Applications/PocketDesk --yes
 curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash -s -- --role proxy --service --yes
 curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash -s -- --role client --android --ios --yes
 curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash -s -- --doctor
