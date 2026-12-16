@@ -2,6 +2,10 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+mod ui_assets;
+
+#[cfg(target_os = "macos")]
+mod tray_macos;
 #[cfg(target_os = "windows")]
 mod service_win;
 #[cfg(target_os = "windows")]
@@ -66,9 +70,13 @@ struct Cli {
     #[arg(long)]
     unpair: Option<Uuid>,
 
-    /// Launch with native Windows System Tray UI (Windows only)
+    /// Launch with native Menu Bar / System Tray UI and Pairing QR window
     #[arg(long)]
     tray: bool,
+
+    /// Export a 256x256 branded PocketDesk PNG icon to the given file path
+    #[arg(long)]
+    export_icon: Option<std::path::PathBuf>,
 
     /// Run under Windows Service Control Manager (Session 0 lock-screen/UAC support)
     #[arg(long)]
@@ -133,6 +141,18 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
+    if let Some(icon_path) = &cli.export_icon {
+        let rgba = ui_assets::generate_branded_icon_rgba(256);
+        let png = ui_assets::encode_rgba_to_png(256, 256, &rgba);
+        if let Some(parent) = icon_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)?;
+            }
+        }
+        std::fs::write(icon_path, png)?;
+        return Ok(());
+    }
+
     if cli.request_permissions {
         println!("Requesting OS permissions...");
         let perms = request_host_permissions();
@@ -160,43 +180,100 @@ async fn main() -> Result<()> {
         headless_proxy_only: cli.headless_proxy,
     };
 
-    if cli.tray {
+    // When launched without CLI action flags (e.g., double-clicking PocketDesk Host.app),
+    // open the Menu Bar / System Tray host UI on macOS & Windows automatically.
+    let no_action_flags = !cli.serve
+        && !cli.headless_proxy
+        && !cli.print_qr
+        && !cli.setup_check
+        && !cli.request_permissions
+        && !cli.tray;
+    let use_tray = cli.tray || (no_action_flags && cfg!(any(target_os = "macos", target_os = "windows")));
+
+    if use_tray {
+        let notify = Arc::new(tokio::sync::Notify::new());
+        let notify_bg = Arc::clone(&notify);
+        let serve_state = state.clone();
+        let port = cli.port;
+        let host_name = identity.name.clone();
+        let host_id = identity.device_id;
+        let pub_b64 = identity.public_key_b64();
+
+        tokio::spawn(async move {
+            let _mdns = MdnsAdvertiser::start(port, host_id, &host_name, &pub_b64, current_os_name());
+            let addr: SocketAddr = format!("0.0.0.0:{port}").parse().expect("valid addr");
+            tokio::select! {
+                res = run_signaling_server(addr, serve_state) => {
+                    if let Err(err) = res {
+                        tracing::error!("signaling server failed: {err}");
+                    }
+                }
+                _ = notify_bg.notified() => {}
+            }
+        });
+
+        let lan_ips = detect_lan_ipv4_addrs();
+        let lan_summary = lan_ips.join(", ");
+        let ts = probe_tailscale_status();
+        let tailscale_summary = match (&ts.self_ip, &ts.self_dns_name) {
+            (Some(ip), Some(dns)) => format!("{ip} ({dns})"),
+            (Some(ip), None) => ip.clone(),
+            _ => "Not connected".into(),
+        };
+        let preferred_address = ts
+            .self_dns_name
+            .clone()
+            .or_else(|| ts.self_ip.clone())
+            .or_else(|| lan_ips.first().cloned())
+            .unwrap_or_else(|| "127.0.0.1".into());
+        let preferred_address = format!("{preferred_address}:{}", cli.port);
+
+        let qr_state = state.clone();
+        let qr_identity = identity.clone();
+        let qr_port = cli.port;
+        let qr_macs = cli.mac.clone();
+        let generate_qr: Box<dyn Fn() -> Result<String> + Send + Sync> = Box::new(move || {
+            let token = qr_state.rotate_pair_token(300);
+            build_qr_json_parts(qr_port, &qr_macs, &qr_identity, &token.token_b64, token.expires_at)
+        });
+
+        #[cfg(target_os = "macos")]
+        {
+            return tray_macos::run_macos_tray(tray_macos::MacTrayCallbacks {
+                host_name: identity.name.clone(),
+                port: cli.port,
+                lan_summary,
+                tailscale_summary,
+                preferred_address,
+                generate_qr,
+                shutdown_tx: notify,
+            });
+        }
+
         #[cfg(target_os = "windows")]
         {
-            let token = state.rotate_pair_token(300);
-            let qr_summary = build_qr_json(&cli, &identity, &token.token_b64, token.expires_at)?;
             let setup_summary = format_guided_setup(&identity.name, &identity.device_id);
-            let notify = Arc::new(tokio::sync::Notify::new());
-            let notify_bg = Arc::clone(&notify);
-            let serve_state = state.clone();
-            let port = cli.port;
-            let host_name = identity.name.clone();
-            let host_id = identity.device_id;
-            let pub_b64 = identity.public_key_b64();
-
-            tokio::spawn(async move {
-                let _mdns = MdnsAdvertiser::start(port, host_id, &host_name, &pub_b64, current_os_name());
-                let addr: SocketAddr = format!("0.0.0.0:{port}").parse().expect("valid addr");
-                tokio::select! {
-                    res = run_signaling_server(addr, serve_state) => {
-                        if let Err(err) = res {
-                            tracing::error!("signaling server failed: {err}");
-                        }
-                    }
-                    _ = notify_bg.notified() => {}
-                }
-            });
-
             return tray_win::run_windows_tray(tray_win::TrayCallbacks {
                 host_name: identity.name.clone(),
-                qr_summary,
+                port: cli.port,
+                lan_summary,
+                tailscale_summary,
+                generate_qr,
                 setup_summary,
                 shutdown_tx: notify,
             });
         }
-        #[cfg(not(target_os = "windows"))]
+
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
-            anyhow::bail!("--tray UI is only available on Windows (use --serve on macOS/Linux)");
+            let _ = notify;
+            let json = generate_qr()?;
+            let rendered = ui_assets::render_qr_terminal(&json)?;
+            println!("\n=== PocketDesk Pairing QR (expires in 5m) ===");
+            println!("{rendered}");
+            println!("Pairing JSON:\n{json}\n");
+            let addr: SocketAddr = format!("0.0.0.0:{}", cli.port).parse()?;
+            return run_signaling_server(addr, state).await;
         }
     }
 
@@ -265,8 +342,18 @@ fn build_qr_json(
     token_b64: &str,
     expires_at: i64,
 ) -> Result<String> {
+    build_qr_json_parts(cli.port, &cli.mac, identity, token_b64, expires_at)
+}
+
+fn build_qr_json_parts(
+    port: u16,
+    explicit_macs: &[String],
+    identity: &pd_protocol::DeviceIdentity,
+    token_b64: &str,
+    expires_at: i64,
+) -> Result<String> {
     let lan_ips = detect_lan_ipv4_addrs();
-    let mut mac_addrs = cli.mac.clone();
+    let mut mac_addrs = explicit_macs.to_vec();
     for detected in detect_mac_addresses() {
         if !mac_addrs.contains(&detected) {
             mac_addrs.push(detected);
@@ -279,7 +366,7 @@ fn build_qr_json(
         name: identity.name.clone(),
         ed25519_pub: identity.public_key_b64(),
         endpoints: HostEndpoints {
-            lan: lan_ips.iter().map(|ip| format!("{ip}:{}", cli.port)).collect(),
+            lan: lan_ips.iter().map(|ip| format!("{ip}:{port}")).collect(),
             tailscale_ip: ts.self_ip,
             magic_dns: ts.self_dns_name,
         },

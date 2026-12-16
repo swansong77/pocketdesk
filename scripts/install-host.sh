@@ -80,6 +80,8 @@ if [[ "$OS_NAME" == "Darwin" ]]; then
   APP_BUNDLE="$APP_DIR/PocketDesk Host.app"
   APP_BIN="$APP_BUNDLE/Contents/MacOS/pd-agent"
   TMP_PLIST="$(mktemp)"
+  TMP_WORK="$(mktemp -d)"
+  TMP_ICNS="$TMP_WORK/AppIcon.icns"
   cat > "$TMP_PLIST" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -88,31 +90,46 @@ if [[ "$OS_NAME" == "Darwin" ]]; then
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleDisplayName</key><string>PocketDesk Host</string>
   <key>CFBundleExecutable</key><string>pd-agent</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleIdentifier</key><string>dev.pocketdesk.host</string>
   <key>CFBundleName</key><string>PocketDesk Host</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.6</string>
   <key>CFBundleVersion</key><string>7</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
-  <key>LSUIElement</key><true/>
   <key>NSScreenCaptureUsageDescription</key><string>PocketDesk Host captures your Mac screen to stream directly to your paired devices.</string>
   <key>NSLocalNetworkUsageDescription</key><string>PocketDesk Host advertises and accepts direct LAN connections from your paired devices.</string>
 </dict>
 </plist>
 EOF
+  if "$PREFIX/pd-agent" --export-icon "$TMP_WORK/base.png" >/dev/null 2>&1; then
+    ICONSET="$TMP_WORK/AppIcon.iconset"
+    mkdir -p "$ICONSET"
+    for sz in 16 32 128 256; do
+      sips -z "$sz" "$sz" "$TMP_WORK/base.png" --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null 2>&1 || true
+      sips -z "$((sz * 2))" "$((sz * 2))" "$TMP_WORK/base.png" --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null 2>&1 || true
+    done
+    iconutil -c icns "$ICONSET" -o "$TMP_ICNS" >/dev/null 2>&1 || true
+  fi
   mkdir -p "$APP_DIR" 2>/dev/null || true
   if [[ -w "$APP_DIR" ]]; then
-    mkdir -p "$APP_BUNDLE/Contents/MacOS"
+    mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
     install -m 0755 "$PREFIX/pd-agent" "$APP_BIN"
     install -m 0644 "$TMP_PLIST" "$APP_BUNDLE/Contents/Info.plist"
+    if [[ -f "$TMP_ICNS" ]]; then
+      install -m 0644 "$TMP_ICNS" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+    fi
     codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
   else
-    sudo mkdir -p "$APP_BUNDLE/Contents/MacOS"
+    sudo mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
     sudo install -m 0755 "$PREFIX/pd-agent" "$APP_BIN"
     sudo install -m 0644 "$TMP_PLIST" "$APP_BUNDLE/Contents/Info.plist"
+    if [[ -f "$TMP_ICNS" ]]; then
+      sudo install -m 0644 "$TMP_ICNS" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+    fi
     sudo codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
   fi
-  rm -f "$TMP_PLIST"
+  rm -rf "$TMP_PLIST" "$TMP_WORK"
   if [[ -w "$PREFIX" ]]; then
     ln -sf "$APP_BIN" "$PREFIX/pd-agent"
   else

@@ -418,8 +418,10 @@ wrap_macos_host_app() {
   local app_dir="$APPS_DIR/PocketDesk Host.app"
   local app_bin="$app_dir/Contents/MacOS/pd-agent"
   local plist="$app_dir/Contents/Info.plist"
-  local tmp_plist
+  local tmp_plist tmp_work tmp_icns
   tmp_plist="$(mktemp)"
+  tmp_work="$(mktemp -d)"
+  tmp_icns="$tmp_work/AppIcon.icns"
   cat > "$tmp_plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -428,31 +430,46 @@ wrap_macos_host_app() {
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleDisplayName</key><string>PocketDesk Host</string>
   <key>CFBundleExecutable</key><string>pd-agent</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleIdentifier</key><string>dev.pocketdesk.host</string>
   <key>CFBundleName</key><string>PocketDesk Host</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.6</string>
   <key>CFBundleVersion</key><string>7</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
-  <key>LSUIElement</key><true/>
   <key>NSScreenCaptureUsageDescription</key><string>PocketDesk Host captures your Mac screen to stream directly to your paired devices.</string>
   <key>NSLocalNetworkUsageDescription</key><string>PocketDesk Host advertises and accepts direct LAN connections from your paired devices.</string>
 </dict>
 </plist>
 EOF
+  if "$PREFIX/pd-agent" --export-icon "$tmp_work/base.png" >/dev/null 2>&1; then
+    local iconset="$tmp_work/AppIcon.iconset"
+    mkdir -p "$iconset"
+    for sz in 16 32 128 256; do
+      sips -z "$sz" "$sz" "$tmp_work/base.png" --out "$iconset/icon_${sz}x${sz}.png" >/dev/null 2>&1 || true
+      sips -z "$((sz * 2))" "$((sz * 2))" "$tmp_work/base.png" --out "$iconset/icon_${sz}x${sz}@2x.png" >/dev/null 2>&1 || true
+    done
+    iconutil -c icns "$iconset" -o "$tmp_icns" >/dev/null 2>&1 || true
+  fi
   mkdir -p "$APPS_DIR" 2>/dev/null || true
   if [[ -w "$APPS_DIR" ]]; then
-    mkdir -p "$app_dir/Contents/MacOS"
+    mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources"
     install -m 0755 "$PREFIX/pd-agent" "$app_bin"
     install -m 0644 "$tmp_plist" "$plist"
+    if [[ -f "$tmp_icns" ]]; then
+      install -m 0644 "$tmp_icns" "$app_dir/Contents/Resources/AppIcon.icns"
+    fi
     codesign --force --deep --sign - "$app_dir" >/dev/null 2>&1 || true
   else
-    sudo mkdir -p "$app_dir/Contents/MacOS"
+    sudo mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources"
     sudo install -m 0755 "$PREFIX/pd-agent" "$app_bin"
     sudo install -m 0644 "$tmp_plist" "$plist"
+    if [[ -f "$tmp_icns" ]]; then
+      sudo install -m 0644 "$tmp_icns" "$app_dir/Contents/Resources/AppIcon.icns"
+    fi
     sudo codesign --force --deep --sign - "$app_dir" >/dev/null 2>&1 || true
   fi
-  rm -f "$tmp_plist"
+  rm -rf "$tmp_plist" "$tmp_work"
   if [[ -w "$PREFIX" ]]; then
     ln -sf "$app_bin" "$PREFIX/pd-agent"
   else
@@ -720,7 +737,10 @@ if ! command -v pd-agent >/dev/null 2>&1; then
   fi
 fi
 if [[ "$ROLE" == "host" || "$ROLE" == "both" ]]; then
-  echo "  • Start hosting + show QR code:  $local_agent_cmd --setup-check --serve --print-qr"
+  if [[ "$OS_RAW" == "Darwin" ]]; then
+    echo "  • Open Host Menu Bar + QR GUI:   open \"$APPS_DIR/PocketDesk Host.app\""
+  fi
+  echo "  • Or start CLI + terminal QR:    $local_agent_cmd --setup-check --serve --print-qr"
 elif [[ "$ROLE" == "proxy" ]]; then
   echo "  • Show WoL Proxy QR code:        $local_agent_cmd --headless-proxy --port 47989 --print-qr"
 fi
