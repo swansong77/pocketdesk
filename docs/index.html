@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PocketDesk — Getting Started</title>
+  <meta name="description" content="Private, zero-backend remote desktop for your own Windows, macOS, and Linux PCs across LAN and Tailscale." />
+  <style>
+    :root {
+      --bg: #07080b;
+      --bg-elevated: #11151d;
+      --surface: rgba(23, 28, 39, 0.78);
+      --border: rgba(255, 255, 255, 0.11);
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.14);
+      --online: #22c55e;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --radius: 18px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background:
+        radial-gradient(900px 500px at 15% -10%, rgba(56, 189, 248, 0.14), transparent 60%),
+        radial-gradient(700px 450px at 88% 8%, rgba(34, 197, 94, 0.08), transparent 55%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    .container {
+      max-width: 1040px;
+      margin: 0 auto;
+      padding: 0 20px;
+    }
+
+    /* Top Navigation */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      background: rgba(7, 8, 11, 0.8);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .nav-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 64px;
+      gap: 16px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 1.05rem;
+      color: var(--text);
+      text-decoration: none;
+    }
+
+    .brand-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #38bdf8, #0284c7);
+      display: grid;
+      place-items: center;
+      color: #071018;
+      font-weight: 800;
+      font-size: 0.95rem;
+      box-shadow: 0 8px 24px rgba(56, 189, 248, 0.28);
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      font-size: 0.9rem;
+    }
+
+    .nav-links a { color: var(--muted); }
+    .nav-links a:hover { color: var(--text); text-decoration: none; }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: 12px;
+      font-weight: 600;
+      font-size: 0.92rem;
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      color: var(--text);
+      cursor: pointer;
+      transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+    }
+    .btn:hover {
+      text-decoration: none;
+      border-color: rgba(56, 189, 248, 0.55);
+      transform: translateY(-1px);
+    }
+    .btn-primary {
+      background: var(--accent);
+      color: #061018;
+      border-color: transparent;
+      box-shadow: 0 10px 28px rgba(56, 189, 248, 0.25);
+    }
+    .btn-primary:hover { background: #67cdfb; }
+
+    /* Hero */
+    .hero {
+      padding: 64px 0 42px;
+      text-align: center;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      background: var(--accent-soft);
+      border: 1px solid rgba(56, 189, 248, 0.32);
+      color: var(--accent);
+      margin-bottom: 18px;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--online);
+    }
+
+    h1 {
+      font-size: clamp(2rem, 5vw, 3.25rem);
+      line-height: 1.12;
+      margin: 0 auto 16px;
+      max-width: 780px;
+      letter-spacing: -0.025em;
+    }
+
+    .hero p {
+      max-width: 640px;
+      margin: 0 auto 28px;
+      color: var(--muted);
+      font-size: 1.08rem;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 34px;
+    }
+
+    .trust-strip {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 10px 22px;
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+
+    /* Sections */
+    section { padding: 34px 0; }
+
+    .section-kicker {
+      font-size: 0.76rem;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--accent);
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+
+    h2 {
+      font-size: 1.65rem;
+      margin: 0 0 8px;
+      letter-spacing: -0.015em;
+    }
+
+    .section-sub {
+      color: var(--muted);
+      margin: 0 0 22px;
+      max-width: 680px;
+    }
+
+    /* Cards & Grids */
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      backdrop-filter: blur(14px);
+    }
+
+    .step-badge {
+      display: inline-block;
+      font-size: 0.75rem;
+      font-weight: 700;
+      color: #061018;
+      background: var(--accent);
+      border-radius: 8px;
+      padding: 2px 9px;
+      margin-bottom: 10px;
+    }
+
+    .card h3 {
+      margin: 0 0 8px;
+      font-size: 1.08rem;
+    }
+
+    .card p, .card li {
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+
+    /* OS Tabs + Code Box */
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .tab-btn {
+      padding: 8px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 0.88rem;
+      cursor: pointer;
+    }
+
+    .tab-btn.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--text);
+    }
+
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    .code-wrap {
+      position: relative;
+      background: #050609;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 86px 14px 14px;
+      font-family: var(--mono);
+      font-size: 0.84rem;
+      color: #e2e8f0;
+      overflow-x: auto;
+      margin: 10px 0 12px;
+    }
+
+    .copy-btn {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      color: var(--text);
+      font-size: 0.76rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .copy-btn:hover { border-color: var(--accent); }
+
+    /* Downloads */
+    .dl-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 12px;
+    }
+
+    .dl-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .dl-card strong { font-size: 1rem; }
+    .dl-card span { font-size: 0.8rem; color: var(--muted); font-family: var(--mono); word-break: break-all; }
+
+    details {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 18px;
+      margin-bottom: 10px;
+    }
+
+    summary {
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 0.96rem;
+    }
+
+    details p {
+      margin: 10px 0 0;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    footer {
+      border-top: 1px solid var(--border);
+      margin-top: 44px;
+      padding: 28px 0 44px;
+      color: var(--muted);
+      font-size: 0.86rem;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    @media (max-width: 640px) {
+      .nav-links { display: none; }
+      .hero { padding-top: 42px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav-inner">
+      <a class="brand" href="#top">
+        <span class="brand-icon">PD</span>
+        <span>PocketDesk</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#install-host">1. Host Setup</a>
+        <a href="#downloads">2. Client Apps</a>
+        <a href="#pair">3. Pair &amp; Connect</a>
+        <a href="#gestures">Controls</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+      <a class="btn btn-primary" href="https://github.com/swansong77/pocketdesk/releases/latest">Download Latest</a>
+    </div>
+  </header>
+
+  <main id="top" class="container">
+    <section class="hero">
+      <div class="pill"><span class="dot"></span> Zero Cloud · Mutual Ed25519 · LAN &amp; Tailscale</div>
+      <h1>Your PCs, everywhere—directly device to device.</h1>
+      <p>
+        PocketDesk streams your Windows, macOS, and Linux desktops over WebRTC with hardware encoding,
+        customizable floating docks, and smart letterbox tools. No vendor relays, no accounts, no fees.
+      </p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="#install-host">Start 2-Minute Setup</a>
+        <a class="btn" href="https://github.com/swansong77/pocketdesk/releases/latest">GitHub Releases</a>
+        <a class="btn" href="https://github.com/swansong77/pocketdesk">Source Code</a>
+      </div>
+      <div class="trust-strip">
+        <span>Target &lt; 60 ms on Home LAN</span>
+        <span>·</span>
+        <span>Encrypted Tailscale P2P</span>
+        <span>·</span>
+        <span>Remote Wake-on-LAN Proxy</span>
+        <span>·</span>
+        <span>Split-Screen up to 4 PCs</span>
+      </div>
+    </section>
+
+    <section id="install-host">
+      <div class="section-kicker">Step 1 · Host Agent</div>
+      <h2>Install PocketDesk Host on the PC you want to control</h2>
+      <p class="section-sub">Choose your host operating system below, run the installer, and print your one-time QR pairing code.</p>
+
+      <div class="card">
+        <div class="tabs" role="tablist">
+          <button class="tab-btn active" onclick="selectOs('win', this)">Windows 10 / 11</button>
+          <button class="tab-btn" onclick="selectOs('mac', this)">macOS</button>
+          <button class="tab-btn" onclick="selectOs('linux', this)">Linux</button>
+          <button class="tab-btn" onclick="selectOs('proxy', this)">Remote WoL Proxy</button>
+        </div>
+
+        <div id="os-win" class="tab-panel active">
+          <p>Run in <strong>PowerShell</strong> to install <code>pd-agent.exe</code> and verify permissions/firewall:</p>
+          <div class="code-wrap">
+            <code id="cmd-win">irm https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/bootstrap-windows.ps1 | iex</code>
+            <button class="copy-btn" onclick="copyCmd('cmd-win', this)">Copy</button>
+          </div>
+          <p>Then launch the host and print your QR pairing code (or use <code>pd-agent --tray</code> / <code>--install-service</code>):</p>
+          <div class="code-wrap">
+            <code id="cmd-win-run">pd-agent --setup-check --serve --print-qr</code>
+            <button class="copy-btn" onclick="copyCmd('cmd-win-run', this)">Copy</button>
+          </div>
+          <p>Allow <code>pd-agent.exe</code> on <strong>Private</strong> &amp; <strong>Tailscale</strong> firewalls (TCP <code>47989</code> + WebRTC UDP).</p>
+        </div>
+
+        <div id="os-mac" class="tab-panel">
+          <p>Install and build <code>pd-agent</code> via Terminal:</p>
+          <div class="code-wrap">
+            <code id="cmd-mac">curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/bootstrap-github.sh | bash</code>
+            <button class="copy-btn" onclick="copyCmd('cmd-mac', this)">Copy</button>
+          </div>
+          <p>Start hosting and show the QR code:</p>
+          <div class="code-wrap">
+            <code id="cmd-mac-run">pd-agent --setup-check --serve --print-qr</code>
+            <button class="copy-btn" onclick="copyCmd('cmd-mac-run', this)">Copy</button>
+          </div>
+          <p>Enable <strong>Screen Recording</strong>, <strong>Accessibility</strong>, and <strong>Local Network</strong> in <strong>System Settings → Privacy &amp; Security</strong>.</p>
+        </div>
+
+        <div id="os-linux" class="tab-panel">
+          <p>Install <code>pd-agent</code> on Ubuntu/Debian/Arch/Fedora:</p>
+          <div class="code-wrap">
+            <code id="cmd-linux">curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/bootstrap-github.sh | bash</code>
+            <button class="copy-btn" onclick="copyCmd('cmd-linux', this)">Copy</button>
+          </div>
+          <p>Verify display + <code>/dev/uinput</code> access and print QR:</p>
+          <div class="code-wrap">
+            <code id="cmd-linux-run">pd-agent --setup-check --serve --print-qr</code>
+            <button class="copy-btn" onclick="copyCmd('cmd-linux-run', this)">Copy</button>
+          </div>
+        </div>
+
+        <div id="os-proxy" class="tab-panel">
+          <p>Want to wake a sleeping wired desktop while away from home over Tailscale? Install an always-on WoL Proxy on any Mac/Linux/Raspberry Pi staying on your home LAN:</p>
+          <div class="code-wrap">
+            <code id="cmd-proxy">curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/bootstrap-github.sh | bash -s -- --proxy-service</code>
+            <button class="copy-btn" onclick="copyCmd('cmd-proxy', this)">Copy</button>
+          </div>
+          <p>Then open <strong>⋯ → WoL Proxy &amp; Biometrics</strong> on your desktop card in PocketDesk and pick that proxy node.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="downloads">
+      <div class="section-kicker">Step 2 · Client Apps</div>
+      <h2>Install PocketDesk on your phone, tablet, or desktop</h2>
+      <p class="section-sub">Prebuilt installers are published on GitHub Releases for every mobile and desktop platform.</p>
+
+      <div class="dl-grid">
+        <div class="dl-card">
+          <div>
+            <strong>Android</strong>
+            <p style="margin:6px 0 4px; color:var(--muted); font-size:0.86rem;">Phones, tablets &amp; foldables</p>
+            <span>pocketdesk-client-android.apk</span>
+          </div>
+          <a class="btn" href="https://github.com/swansong77/pocketdesk/releases/latest">Download APK</a>
+        </div>
+        <div class="dl-card">
+          <div>
+            <strong>iOS / iPadOS ($0)</strong>
+            <p style="margin:6px 0 4px; color:var(--muted); font-size:0.86rem;">Sideload via AltStore / SideStore / Sideloadly</p>
+            <span>pocketdesk-client-ios-unsigned.ipa</span>
+          </div>
+          <a class="btn" href="https://github.com/swansong77/pocketdesk/releases/latest">Download IPA</a>
+        </div>
+        <div class="dl-card">
+          <div>
+            <strong>Windows Client</strong>
+            <p style="margin:6px 0 4px; color:var(--muted); font-size:0.86rem;">PC-to-PC remote control &amp; file drop</p>
+            <span>pocketdesk-client-windows-x86_64.zip</span>
+          </div>
+          <a class="btn" href="https://github.com/swansong77/pocketdesk/releases/latest">Download ZIP</a>
+        </div>
+        <div class="dl-card">
+          <div>
+            <strong>macOS Client</strong>
+            <p style="margin:6px 0 4px; color:var(--muted); font-size:0.86rem;">Apple Silicon universal desktop app</p>
+            <span>pocketdesk-client-macos.zip</span>
+          </div>
+          <a class="btn" href="https://github.com/swansong77/pocketdesk/releases/latest">Download ZIP</a>
+        </div>
+        <div class="dl-card">
+          <div>
+            <strong>Linux Client</strong>
+            <p style="margin:6px 0 4px; color:var(--muted); font-size:0.86rem;">Desktop client archive</p>
+            <span>pocketdesk-client-linux-x86_64.tar.gz</span>
+          </div>
+          <a class="btn" href="https://github.com/swansong77/pocketdesk/releases/latest">Download TAR.GZ</a>
+        </div>
+      </div>
+    </section>
+
+    <section id="pair">
+      <div class="section-kicker">Step 3 &amp; 4 · Pair &amp; Connect</div>
+      <h2>Pair once, connect on LAN or Tailscale</h2>
+      <div class="grid-3">
+        <div class="card">
+          <span class="step-badge">1. Scan QR</span>
+          <h3>Ed25519 Device Pinning</h3>
+          <p>Tap <strong>Pair PC</strong> in PocketDesk and scan the terminal QR code (or tap <strong>Paste JSON</strong>). Keys are saved in Keychain / Android Keystore.</p>
+        </div>
+        <div class="card">
+          <span class="step-badge">2. Auto Discovery</span>
+          <h3>LAN &amp; Tailscale Routing</h3>
+          <p>PocketDesk probes mDNS on your home Wi-Fi first and switches seamlessly to your Tailscale IP or MagicDNS name when away.</p>
+        </div>
+        <div class="card">
+          <span class="step-badge">3. Tune &amp; Lock</span>
+          <h3>Preferences &amp; Biometrics</h3>
+          <p>Open <strong>Preferences</strong> on Home to require Face ID / fingerprint on app open, tune trackpad sensitivity, or set default video quality.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="gestures">
+      <div class="section-kicker">Daily Controls</div>
+      <h2>Gestures, Floating Dock &amp; Smart Letterbox Panels</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Trackpad &amp; Touch Modes</h3>
+          <ul style="padding-left:18px; margin:8px 0 0;">
+            <li><strong>1-finger drag:</strong> Relative cursor movement</li>
+            <li><strong>1-finger tap:</strong> Left click · <strong>Double-tap &amp; drag:</strong> Drag windows</li>
+            <li><strong>2-finger tap:</strong> Right click · <strong>2-finger drag:</strong> Smooth scroll</li>
+            <li><strong>Direct Touch mode:</strong> Cursor jumps directly to your tap</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Dock, Letterbox &amp; Session Menu</h3>
+          <ul style="padding-left:18px; margin:8px 0 0;">
+            <li><strong>Movable Dock:</strong> Drag between top &amp; bottom edges; swipe edge to unhide</li>
+            <li><strong>Letterbox Space:</strong> Black bars host trackpad, scroll strip, shortcut grid, or zoom slider</li>
+            <li><strong>HUD Menu Button:</strong> Switch monitors, change bitrate/FPS, mute audio, dictate, lock/sleep, or start Split-Screen</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq">
+      <div class="section-kicker">Troubleshooting</div>
+      <h2>Frequently Asked Questions</h2>
+
+      <details>
+        <summary>Do I need an account or cloud server?</summary>
+        <p>No. PocketDesk has no vendor relay, telemetry, or account system. Connections travel directly peer-to-peer over your LAN or your own Tailscale tailnet.</p>
+      </details>
+      <details>
+        <summary>Why do I need a WoL Proxy to wake my PC over Tailscale?</summary>
+        <p>Wake-on-LAN relies on Layer-2 LAN broadcast magic packets, which don't cross routed VPN tunnels. Running <code>pd-agent --headless-proxy</code> on one always-on home device (like a Raspberry Pi or spare Mac/PC) lets your phone send an Ed25519-signed wake request that the proxy broadcasts locally.</p>
+      </details>
+      <details>
+        <summary>Camera failed or unavailable during QR scan?</summary>
+        <p>Grant Camera permission in Android/iOS Settings, or copy the JSON payload shown by <code>pd-agent --print-qr</code> and tap <strong>Paste JSON</strong> in the top-right corner of the QR screen.</p>
+      </details>
+      <details>
+        <summary>How do I install on iOS without paying the $99/year Apple Developer fee?</summary>
+        <p>Download <code>pocketdesk-client-ios-unsigned.ipa</code> from GitHub Releases and sideload it using AltStore, SideStore, or Sideloadly with a free Apple ID (or build with Xcode directly from source).</p>
+      </details>
+    </section>
+
+    <footer>
+      <span>PocketDesk · Private Remote Desktop</span>
+      <span>
+        <a href="https://github.com/swansong77/pocketdesk/blob/main/docs/getting-started.md">Markdown Guide</a> ·
+        <a href="https://github.com/swansong77/pocketdesk/blob/main/docs/security.md">Security Model</a> ·
+        <a href="https://github.com/swansong77/pocketdesk/releases">Releases</a>
+      </span>
+    </footer>
+  </main>
+
+  <script>
+    function selectOs(os, btn) {
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('os-' + os).classList.add('active');
+    }
+
+    function copyCmd(id, btn) {
+      const text = document.getElementById(id).textContent.trim();
+      navigator.clipboard.writeText(text).then(() => {
+        const prev = btn.textContent;
+        btn.textContent = 'Copied!';
+        setTimeout(() => btn.textContent = prev, 1500);
+      });
+    }
+  </script>
+</body>
+</html>

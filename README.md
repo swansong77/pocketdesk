@@ -2,6 +2,8 @@
 
 Private, zero-backend, cross-platform remote desktop for your own PCs across **home LAN** and **Tailscale**.
 
+**[Getting Started Guide](docs/getting-started.md)** · **[Latest Downloads](https://github.com/swansong77/pocketdesk/releases/latest)**
+
 - **Zero third-party relays, vendor servers, accounts, or telemetry** — every byte flows directly device-to-device.
 - **Mutual Ed25519 device authentication** pinned via one-time QR pairing, even inside your Tailscale tailnet.
 - **WebRTC media & DataChannels** (`< 60 ms` glass-to-glass LAN target) with hardware-backed encoding probes (`VideoToolbox` / `MediaFoundation` / `VAAPI` / `NVENC`) + OpenH264 software fallback, Opus audio streaming, adaptive FPS/bitrate, Trackpad & Touch modes, sticky-modifier soft keyboard, and Bluetooth HID pass-through.
@@ -14,6 +16,7 @@ Private, zero-backend, cross-platform remote desktop for your own PCs across **h
 
 | Guide | Contents |
 |---|---|
+| [Getting Started Guide](docs/getting-started.md) | Quickstart for Windows/macOS/Linux hosts, mobile/desktop clients, QR pairing, and gestures ([Web Page](docs/index.html)) |
 | [Architecture Overview](docs/architecture.md) | Host Rust crates, Flutter modules, threading/RTP pipeline, UI tokens |
 | [Wire & Security Protocol](docs/protocol.md) | `v1` framing, QR schema, Ed25519 signatures, DTLS binding, all DataChannel JSON messages |
 | [Security Model](docs/security.md) | Threat model, Keystore/Keychain storage, replay protection, biometric unlock model |

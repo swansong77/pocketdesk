@@ -25,6 +25,7 @@ class AppSettings {
   final double trackpadSensitivity;
   final double scrollSensitivity;
   final bool requireBiometricsOnOpen;
+  final bool hasSeenGettingStarted;
 
   const AppSettings({
     this.defaultInputMode = PointerInputMode.trackpad,
@@ -34,6 +35,7 @@ class AppSettings {
     this.trackpadSensitivity = 1.35,
     this.scrollSensitivity = 1.0,
     this.requireBiometricsOnOpen = false,
+    this.hasSeenGettingStarted = false,
   });
 
   AppSettings copyWith({
@@ -44,6 +46,7 @@ class AppSettings {
     double? trackpadSensitivity,
     double? scrollSensitivity,
     bool? requireBiometricsOnOpen,
+    bool? hasSeenGettingStarted,
   }) {
     return AppSettings(
       defaultInputMode: defaultInputMode ?? this.defaultInputMode,
@@ -54,6 +57,8 @@ class AppSettings {
       scrollSensitivity: scrollSensitivity ?? this.scrollSensitivity,
       requireBiometricsOnOpen:
           requireBiometricsOnOpen ?? this.requireBiometricsOnOpen,
+      hasSeenGettingStarted:
+          hasSeenGettingStarted ?? this.hasSeenGettingStarted,
     );
   }
 
@@ -65,6 +70,7 @@ class AppSettings {
         'trackpad_sensitivity': trackpadSensitivity,
         'scroll_sensitivity': scrollSensitivity,
         'require_biometrics': requireBiometricsOnOpen,
+        'has_seen_getting_started': hasSeenGettingStarted,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -87,6 +93,8 @@ class AppSettings {
           ((json['scroll_sensitivity'] as num?)?.toDouble() ?? 1.0)
               .clamp(0.5, 2.5),
       requireBiometricsOnOpen: json['require_biometrics'] as bool? ?? false,
+      hasSeenGettingStarted:
+          json['has_seen_getting_started'] as bool? ?? false,
     );
   }
 }

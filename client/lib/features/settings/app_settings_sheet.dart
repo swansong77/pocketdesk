@@ -11,12 +11,14 @@ class AppSettingsSheet extends StatefulWidget {
   final AppSettings initialSettings;
   final ClientIdentity? clientIdentity;
   final ValueChanged<AppSettings> onChanged;
+  final VoidCallback? onOpenGettingStarted;
 
   const AppSettingsSheet({
     super.key,
     required this.initialSettings,
     this.clientIdentity,
     required this.onChanged,
+    this.onOpenGettingStarted,
   });
 
   @override
@@ -270,6 +272,19 @@ class _AppSettingsSheetState extends State<AppSettingsSheet> {
             ),
             const Divider(height: 24),
             const _SectionLabel('Setup & Privacy'),
+            if (widget.onOpenGettingStarted != null)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.rocket_launch_outlined),
+                title: const Text('Getting Started Guide'),
+                subtitle: const Text(
+                    'Step-by-step setup for PC, Tailscale & gestures'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () {
+                  Navigator.pop(context);
+                  widget.onOpenGettingStarted!();
+                },
+              ),
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.terminal_outlined),

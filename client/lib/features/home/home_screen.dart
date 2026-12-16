@@ -14,6 +14,7 @@ import '../../core/discovery/tailscale_cli_reader.dart';
 import '../../core/input/haptics.dart';
 import '../../core/protocol/identity_store.dart';
 import '../../core/protocol/models.dart';
+import '../onboarding/getting_started_screen.dart';
 import '../pairing/qr_pair_screen.dart';
 import '../session/multi_session_screen.dart';
 import '../session/session_screen.dart';
@@ -61,6 +62,17 @@ class _HomeScreenState extends State<HomeScreen> {
       _identity = identity;
       _hosts = hosts;
     });
+
+    if (!_settings.hasSeenGettingStarted && hosts.isEmpty) {
+      final updatedSettings = _settings.copyWith(hasSeenGettingStarted: true);
+      _settings = updatedSettings;
+      unawaited(_settingsStore.save(updatedSettings));
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _openGettingStarted(isFirstRun: true);
+        }
+      });
+    }
 
     await _discovery.startMdnsBrowse();
     await _refreshAllHosts();
@@ -162,6 +174,18 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Future<void> _openGettingStarted({bool isFirstRun = false}) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => GettingStartedScreen(
+          isFirstRun: isFirstRun,
+          onStartPairing: _openPairing,
+          onOpenPreferences: _openAppSettings,
+        ),
+      ),
+    );
+  }
+
   Future<void> _openAppSettings() async {
     await showModalBottomSheet<void>(
       context: context,
@@ -170,6 +194,7 @@ class _HomeScreenState extends State<HomeScreen> {
       builder: (_) => AppSettingsSheet(
         initialSettings: _settings,
         clientIdentity: _identity,
+        onOpenGettingStarted: _openGettingStarted,
         onChanged: (next) async {
           setState(() => _settings = next);
           PocketDeskHaptics.enabled = next.hapticsEnabled;
@@ -682,6 +707,11 @@ class _HomeScreenState extends State<HomeScreen> {
             onPressed: _refreshAllHosts,
           ),
           IconButton(
+            tooltip: 'Getting Started Guide',
+            icon: const Icon(Icons.help_outline_rounded),
+            onPressed: _openGettingStarted,
+          ),
+          IconButton(
             tooltip: 'Preferences & Setup',
             icon: const Icon(Icons.tune_rounded),
             onPressed: _openAppSettings,
@@ -731,10 +761,22 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                     const SizedBox(height: 20),
-                    FilledButton.icon(
-                      onPressed: _openPairing,
-                      icon: const Icon(Icons.qr_code_scanner),
-                      label: const Text('Pair a PC'),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 10,
+                      alignment: WrapAlignment.center,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: _openPairing,
+                          icon: const Icon(Icons.qr_code_scanner),
+                          label: const Text('Pair a PC'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: _openGettingStarted,
+                          icon: const Icon(Icons.rocket_launch_outlined),
+                          label: const Text('Getting Started Guide'),
+                        ),
+                      ],
                     ),
                   ],
                 ),
