@@ -52,9 +52,55 @@ pocketdesk/
     └── test/                 # Unit, widget, split-screen, and UI golden snapshot tests
 ```
 
-## Quick Start
+## Install & Run via GitHub
 
-### Shell Scripts (Recommended)
+### Option A: One-Liner Installers (Prebuilt Release or Auto-Build from Source)
+
+Each installer checks `https://github.com/swansong77/pocketdesk/releases/latest` first and falls back to shallow-cloning `main` and building locally if no matching prebuilt binary is published yet.
+
+**Windows Host (PowerShell):**
+```powershell
+irm https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/bootstrap-windows.ps1 | iex
+```
+Runs `pd-agent.exe --setup-check`, installs into `%LOCALAPPDATA%\PocketDesk\bin`, and adds it to your User `PATH`. Then launch:
+```powershell
+pd-agent --serve --print-qr        # Interactive console + pairing QR
+pd-agent --tray                    # Windows System Tray UI
+pd-agent --install-service         # (Admin) Windows Lock-Screen / UAC service
+```
+
+**macOS / Linux Host & WoL Proxy:**
+```bash
+# Install pd-agent host agent
+curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/bootstrap-github.sh | bash
+
+# Install & auto-start always-on headless Tailscale WoL Proxy service (systemd / LaunchAgent)
+curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/bootstrap-github.sh | bash -s -- --proxy-service
+
+# Build & test Flutter desktop/mobile client from GitHub
+curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/bootstrap-github.sh | bash -s -- --client
+```
+
+### Option B: Prebuilt GitHub Release Artifacts (`v*` Tags / Releases)
+Publishing a version tag (`git tag v0.1.0 && git push origin v0.1.0`) or dispatching `.github/workflows/release.yml` produces ready-to-run artifacts on GitHub Releases:
+
+| Target | Release Asset | Execution |
+|---|---|---|
+| **Windows Host** | `pocketdesk-host-windows-x86_64.zip` | Unzip and run `pd-agent.exe --tray` or `--serve --print-qr` |
+| **macOS Host** | `pocketdesk-host-macos-arm64.tar.gz` | Extract and run `./pd-agent --setup-check --serve --print-qr` |
+| **Linux Host / Proxy** | `pocketdesk-host-linux-x86_64.tar.gz` | Extract and run `./pd-agent --serve --print-qr` or `--headless-proxy` |
+| **Android Client** | `pocketdesk-client-android.apk` | Sideload APK directly onto Android phone/tablet |
+| **Windows Client** | `pocketdesk-client-windows-x86_64.zip` | Unzip and run `pocketdesk_client.exe` |
+| **macOS Client** | `pocketdesk-client-macos.zip` | Unzip and open `pocketdesk_client.app` |
+| **Linux Client** | `pocketdesk-client-linux-x86_64.tar.gz` | Extract and run `./pocketdesk_client` |
+| **iOS Client** | Built from source (`client/ios`) | Run `./scripts/install-client.sh --ios` and sign in Xcode |
+
+### Option C: Clone & Run Local Scripts
+```bash
+git clone https://github.com/swansong77/pocketdesk.git
+cd pocketdesk
+```
+
 ```bash
 # Run all host Rust + Flutter client tests (add --cross for Windows/Linux cross-checks)
 ./scripts/run-tests.sh --cross
@@ -69,16 +115,16 @@ pocketdesk/
 ./scripts/pair-and-serve.sh
 ```
 
-### 1. Run Host Agent (`pd-agent`)
+### Direct Manual Commands
+
+#### 1. Host Agent (`pd-agent`)
 ```bash
 cd host
 cargo test --workspace
 cargo run --release -p pd-agent -- --setup-check --serve --print-qr
 ```
-- **Windows tray app:** `pd-agent.exe --tray` (or `--install-service` for lock-screen/UAC input).
-- **Headless Tailscale WoL proxy (e.g. Raspberry Pi):** `pd-agent --headless-proxy --port 47989`
 
-### 2. Run Client (`pocketdesk_client`)
+#### 2. Client (`pocketdesk_client`)
 ```bash
 cd client
 flutter test --no-pub

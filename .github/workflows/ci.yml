@@ -1,0 +1,64 @@
+name: PocketDesk CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  rust-host:
+    name: Host Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust 1.84.0
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.84.0"
+
+      - name: Install Linux build tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y nasm pkg-config
+
+      - name: Install Windows NASM
+        if: runner.os == 'Windows'
+        run: choco install nasm -y
+
+      - name: Run host workspace tests
+        working-directory: host
+        run: cargo test --workspace
+
+      - name: Verify host setup diagnostics
+        working-directory: host
+        run: cargo run -p pd-agent -- --setup-check --print-qr
+
+  flutter-client:
+    name: Flutter Client (macOS runner)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Configure Flutter and install deps
+        working-directory: client
+        run: |
+          flutter config --no-enable-swift-package-manager
+          flutter pub get
+
+      - name: Static analysis
+        working-directory: client
+        run: flutter analyze --no-pub --no-fatal-infos
+
+      - name: Run unit, widget, and golden tests
+        working-directory: client
+        run: flutter test --no-pub

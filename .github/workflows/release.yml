@@ -1,0 +1,187 @@
+name: Release PocketDesk Binaries
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag name (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-host:
+    name: Host Binary (${{ matrix.asset }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            asset: pocketdesk-host-windows-x86_64.zip
+          - os: macos-latest
+            asset: pocketdesk-host-macos-arm64.tar.gz
+          - os: ubuntu-latest
+            asset: pocketdesk-host-linux-x86_64.tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.84.0"
+
+      - name: Install Linux deps
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y nasm pkg-config
+
+      - name: Install Windows NASM
+        if: runner.os == 'Windows'
+        run: choco install nasm -y
+
+      - name: Build pd-agent release
+        working-directory: host
+        run: cargo build --release -p pd-agent
+
+      - name: Package Windows Host
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item host\target\release\pd-agent.exe dist\pd-agent.exe
+          Compress-Archive -Path dist\pd-agent.exe -DestinationPath ${{ matrix.asset }} -Force
+
+      - name: Package Unix Host
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p dist
+          cp host/target/release/pd-agent dist/pd-agent
+          tar -czf ${{ matrix.asset }} -C dist pd-agent
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+
+  build-android:
+    name: Android Client APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Build Android APK
+        working-directory: client
+        run: |
+          flutter pub get
+          flutter build apk --release --no-pub
+          cp build/app/outputs/flutter-apk/app-release.apk ../pocketdesk-client-android.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pocketdesk-client-android.apk
+          path: pocketdesk-client-android.apk
+
+  build-macos-client:
+    name: macOS Client App
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Build macOS app
+        working-directory: client
+        run: |
+          flutter config --no-enable-swift-package-manager
+          flutter pub get
+          flutter build macos --release --no-pub
+          ditto -c -k --sequesterRsrc --keepParent build/macos/Build/Products/Release/pocketdesk_client.app ../pocketdesk-client-macos.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pocketdesk-client-macos.zip
+          path: pocketdesk-client-macos.zip
+
+  build-windows-client:
+    name: Windows Client App
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Build Windows app
+        working-directory: client
+        run: |
+          flutter pub get
+          flutter build windows --release --no-pub
+        shell: pwsh
+
+      - name: Package Windows Client
+        shell: pwsh
+        run: Compress-Archive -Path client\build\windows\x64\runner\Release\* -DestinationPath pocketdesk-client-windows-x86_64.zip -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pocketdesk-client-windows-x86_64.zip
+          path: pocketdesk-client-windows-x86_64.zip
+
+  build-linux-client:
+    name: Linux Client Bundle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Flutter Linux desktop deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsecret-1-dev libjsoncpp-dev
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Build Linux bundle
+        working-directory: client
+        run: |
+          flutter pub get
+          flutter build linux --release --no-pub
+          tar -czf ../pocketdesk-client-linux-x86_64.tar.gz -C build/linux/x64/release/bundle .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pocketdesk-client-linux-x86_64.tar.gz
+          path: pocketdesk-client-linux-x86_64.tar.gz
+
+  publish-release:
+    needs: [build-host, build-android, build-macos-client, build-windows-client, build-linux-client]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+          generate_release_notes: true
+          files: release-assets/*

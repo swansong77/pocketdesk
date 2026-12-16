@@ -14,8 +14,9 @@ import 'package:pocketdesk_client/features/session/movable_dock.dart';
 import 'package:pocketdesk_client/features/session/split_screen_coordinator.dart';
 
 Future<void> _loadAppFonts() async {
-  const fontsDir =
-      '/Volumes/SamsungT7/Applications/flutter/bin/cache/artifacts/material_fonts';
+  final flutterRoot = Platform.environment['FLUTTER_ROOT'] ??
+      '/Volumes/SamsungT7/Applications/flutter';
+  final fontsDir = '$flutterRoot/bin/cache/artifacts/material_fonts';
   if (!Directory(fontsDir).existsSync()) return;
 
   Future<ByteData> readFont(String name) async {
