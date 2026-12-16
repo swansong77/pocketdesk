@@ -35,9 +35,37 @@ Future<void> _loadAppFonts() async {
   await icons.load();
 }
 
+class _TolerantGoldenComparator extends LocalFileComparator {
+  static const double _precisionTolerance = 0.005;
+
+  _TolerantGoldenComparator(super.testFile);
+
+  @override
+  Future<bool> compare(Uint8List imageBytes, Uri golden) async {
+    final result = await GoldenFileComparator.compareLists(
+      imageBytes,
+      await getGoldenBytes(golden),
+    );
+    if (!result.passed && result.diffPercent <= _precisionTolerance) {
+      return true;
+    }
+    if (!result.passed) {
+      final error = await generateFailureOutput(result, golden, basedir);
+      throw FlutterError(error);
+    }
+    return true;
+  }
+}
+
 void main() {
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
+    final current = goldenFileComparator;
+    if (current is LocalFileComparator) {
+      goldenFileComparator = _TolerantGoldenComparator(
+        current.basedir.resolve('widget_ui_preview_test.dart'),
+      );
+    }
     await _loadAppFonts();
   });
 

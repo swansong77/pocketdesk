@@ -289,8 +289,19 @@ async fn e2e_unpaired_rejection_pairing_auth_and_webrtc_stream() {
     .await
     .unwrap();
 
-    // Receive signed SdpAnswer and exchange ICE candidates
+    // Receive signed SdpAnswer and exchange ICE candidates safely via split TLS reader.
+    let (mut tls_rd, mut tls_wr) = tokio::io::split(tls_stream);
+    let (srv_msg_tx, mut srv_msg_rx) = tokio::sync::mpsc::channel(32);
+    let srv_reader = tokio::spawn(async move {
+        while let Ok(Some(msg)) = read_msg(&mut tls_rd).await {
+            if srv_msg_tx.send(msg).await.is_err() {
+                break;
+            }
+        }
+    });
+
     let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    let mut tick = tokio::time::interval(Duration::from_millis(25));
     while tokio::time::Instant::now() < deadline {
         if *got_video_track.lock().await && *dc_open.lock().await {
             break;
@@ -298,7 +309,7 @@ async fn e2e_unpaired_rejection_pairing_auth_and_webrtc_stream() {
         tokio::select! {
             Some((candidate, sdp_mid, sdp_mline_index)) = client_ice_rx.recv() => {
                 write_msg(
-                    &mut tls_stream,
+                    &mut tls_wr,
                     &SignalingMessage::IceCandidate {
                         candidate,
                         sdp_mid,
@@ -306,36 +317,35 @@ async fn e2e_unpaired_rejection_pairing_auth_and_webrtc_stream() {
                     },
                 ).await.unwrap();
             }
-            msg_res = read_msg(&mut tls_stream) => {
-                if let Ok(Some(msg)) = msg_res {
-                    match msg {
-                        SignalingMessage::SdpAnswer { sdp, dtls_fingerprint, signature } => {
-                            verify_sdp_envelope(
-                                &host_identity.public_key_b64(),
-                                &c_nonce,
-                                &host_nonce,
-                                &dtls_fingerprint,
-                                &sdp,
-                                &signature,
-                            ).unwrap();
-                            let answer = RTCSessionDescription::answer(sdp).unwrap();
-                            pc.set_remote_description(answer).await.unwrap();
-                        }
-                        SignalingMessage::IceCandidate { candidate, sdp_mid, sdp_mline_index } => {
-                            let _ = pc.add_ice_candidate(RTCIceCandidateInit {
-                                candidate,
-                                sdp_mid,
-                                sdp_mline_index,
-                                username_fragment: None,
-                            }).await;
-                        }
-                        _ => {}
+            Some(msg) = srv_msg_rx.recv() => {
+                match msg {
+                    SignalingMessage::SdpAnswer { sdp, dtls_fingerprint, signature } => {
+                        verify_sdp_envelope(
+                            &host_identity.public_key_b64(),
+                            &c_nonce,
+                            &host_nonce,
+                            &dtls_fingerprint,
+                            &sdp,
+                            &signature,
+                        ).unwrap();
+                        let answer = RTCSessionDescription::answer(sdp).unwrap();
+                        pc.set_remote_description(answer).await.unwrap();
                     }
+                    SignalingMessage::IceCandidate { candidate, sdp_mid, sdp_mline_index } => {
+                        let _ = pc.add_ice_candidate(RTCIceCandidateInit {
+                            candidate,
+                            sdp_mid,
+                            sdp_mline_index,
+                            username_fragment: None,
+                        }).await;
+                    }
+                    _ => {}
                 }
             }
-            _ = tokio::time::sleep(Duration::from_millis(25)) => {}
+            _ = tick.tick() => {}
         }
     }
+    srv_reader.abort();
 
     assert!(*got_video_track.lock().await, "expected video track over WebRTC (dc_open={:?}, pc_state={:?})", *dc_open.lock().await, pc.connection_state());
     assert!(*dc_open.lock().await, "expected input_reliable DataChannel to open");

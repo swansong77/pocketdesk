@@ -297,7 +297,7 @@ async fn handle_connection(
             .await?;
 
             handle_authenticated_session(
-                &mut tls_stream,
+                tls_stream,
                 &state,
                 &peer,
                 &client_nonce,
@@ -320,23 +320,46 @@ async fn handle_connection(
 }
 
 async fn handle_authenticated_session<S>(
-    stream: &mut S,
+    stream: S,
     state: &SignalingState,
     peer: &PeerRecord,
     client_nonce: &str,
     host_nonce: &str,
 ) -> Result<()>
 where
-    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     let mut webrtc_session: Option<HostWebRtcSession> = None;
     let (ice_tx, mut ice_rx) = mpsc::channel::<(String, Option<String>, Option<u16>)>(32);
+    let (mut rd, mut wr) = tokio::io::split(stream);
+    let (msg_tx, mut msg_rx) = mpsc::channel::<Result<Option<SignalingMessage>>>(32);
+
+    // Dedicated frame reader prevents `tokio::select!` from cancelling `read_msg` mid-frame.
+    let reader_task = tokio::spawn(async move {
+        loop {
+            match read_msg(&mut rd).await {
+                Ok(Some(msg)) => {
+                    if msg_tx.send(Ok(Some(msg))).await.is_err() {
+                        break;
+                    }
+                }
+                Ok(None) => {
+                    let _ = msg_tx.send(Ok(None)).await;
+                    break;
+                }
+                Err(e) => {
+                    let _ = msg_tx.send(Err(e.into())).await;
+                    break;
+                }
+            }
+        }
+    });
 
     loop {
         tokio::select! {
             Some((candidate, sdp_mid, sdp_mline_index)) = ice_rx.recv() => {
                 write_msg(
-                    stream,
+                    &mut wr,
                     &SignalingMessage::IceCandidate {
                         candidate,
                         sdp_mid,
@@ -344,8 +367,11 @@ where
                     },
                 ).await?;
             }
-            incoming = read_msg(stream) => {
-                let Some(msg) = incoming? else {
+            incoming = msg_rx.recv() => {
+                let Some(res) = incoming else {
+                    break;
+                };
+                let Some(msg) = res? else {
                     break;
                 };
                 match msg {
@@ -377,11 +403,11 @@ where
                                 message: format!("WoL rejected: {e}"),
                             },
                         };
-                        write_msg(stream, &ack).await?;
+                        write_msg(&mut wr, &ack).await?;
                     }
                     SignalingMessage::SdpOffer { sdp, dtls_fingerprint, signature } => {
                         if state.headless_proxy_only {
-                            write_msg(stream, &SignalingMessage::AuthRejected {
+                            write_msg(&mut wr, &SignalingMessage::AuthRejected {
                                 reason: "host is running in headless WoL proxy mode".into(),
                             }).await?;
                             continue;
@@ -394,7 +420,7 @@ where
                             &sdp,
                             &signature,
                         ).is_err() {
-                            write_msg(stream, &SignalingMessage::AuthRejected {
+                            write_msg(&mut wr, &SignalingMessage::AuthRejected {
                                 reason: "SDP signature invalid".into(),
                             }).await?;
                             continue;
@@ -411,7 +437,7 @@ where
                             &answer_fp,
                             &answer_sdp,
                         );
-                        write_msg(stream, &SignalingMessage::SdpAnswer {
+                        write_msg(&mut wr, &SignalingMessage::SdpAnswer {
                             sdp: answer_sdp,
                             dtls_fingerprint: answer_fp,
                             signature: answer_sig,
@@ -429,6 +455,7 @@ where
         }
     }
 
+    reader_task.abort();
     if let Some(sess) = webrtc_session {
         sess.close().await;
     }
