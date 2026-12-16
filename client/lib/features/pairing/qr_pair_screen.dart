@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../../app/theme.dart';
+import '../../app/widgets.dart';
 import '../../core/protocol/identity_store.dart';
 import '../../core/protocol/models.dart';
 import '../../core/protocol/signaling_client.dart';
@@ -20,8 +22,32 @@ class QrPairScreen extends StatefulWidget {
 }
 
 class _QrPairScreenState extends State<QrPairScreen> {
+  final MobileScannerController _controller = MobileScannerController(
+    facing: CameraFacing.back,
+    detectionSpeed: DetectionSpeed.noDuplicates,
+    formats: const [BarcodeFormat.qrCode],
+  );
   bool _busy = false;
   String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _retryCamera() async {
+    try {
+      await _controller.stop();
+    } catch (_) {}
+    try {
+      await _controller.start();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = 'Camera start failed: $e');
+      }
+    }
+  }
 
   Future<void> _handleQrRaw(String raw) async {
     if (_busy) return;
@@ -101,12 +127,85 @@ class _QrPairScreenState extends State<QrPairScreen> {
     }
   }
 
+  Widget _buildScannerError(
+    BuildContext context,
+    MobileScannerException error,
+    Widget? child,
+  ) {
+    final details = error.errorDetails?.message;
+    final hint = switch (error.errorCode) {
+      MobileScannerErrorCode.permissionDenied =>
+        'Camera permission was denied. Grant Camera access in device Settings, or use Paste JSON below.',
+      MobileScannerErrorCode.unsupported =>
+        'No compatible camera is available on this device. Use Paste JSON below to pair manually.',
+      _ =>
+        '${error.errorCode.message}${details != null && details.isNotEmpty ? "\n($details)" : ""}',
+    };
+
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: GlassSurface(
+          radius: 20,
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.videocam_off_outlined,
+                  size: 42, color: PocketDeskTheme.warning),
+              const SizedBox(height: 12),
+              Text(
+                'Camera Scanner Unavailable (${error.errorCode.name})',
+                textAlign: TextAlign.center,
+                style:
+                    const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                hint,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 13, color: Colors.white70),
+              ),
+              const SizedBox(height: 18),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: _retryCamera,
+                    icon: const Icon(Icons.refresh, size: 18),
+                    label: const Text('Retry Camera'),
+                  ),
+                  const SizedBox(width: 10),
+                  FilledButton.icon(
+                    onPressed: _openManualJsonDialog,
+                    icon: const Icon(Icons.paste_rounded, size: 18),
+                    label: const Text('Paste JSON'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Scan Host QR Code'),
         actions: [
+          IconButton(
+            tooltip: 'Toggle Flashlight',
+            icon: const Icon(Icons.flash_on_outlined, size: 20),
+            onPressed: () => _controller.toggleTorch(),
+          ),
+          IconButton(
+            tooltip: 'Switch Camera',
+            icon: const Icon(Icons.cameraswitch_outlined, size: 20),
+            onPressed: () => _controller.switchCamera(),
+          ),
           TextButton(
             onPressed: _openManualJsonDialog,
             child: const Text('Paste JSON'),
@@ -116,6 +215,21 @@ class _QrPairScreenState extends State<QrPairScreen> {
       body: Stack(
         children: [
           MobileScanner(
+            controller: _controller,
+            errorBuilder: _buildScannerError,
+            overlayBuilder: (context, constraints) => Center(
+              child: Container(
+                width: 240,
+                height: 240,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(
+                    color: PocketDeskTheme.accent.withValues(alpha: 0.75),
+                    width: 2,
+                  ),
+                ),
+              ),
+            ),
             onDetect: (capture) {
               for (final barcode in capture.barcodes) {
                 final raw = barcode.rawValue;
@@ -149,7 +263,7 @@ class _QrPairScreenState extends State<QrPairScreen> {
                 margin: const EdgeInsets.all(16),
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: Colors.red.shade900.withValues(alpha: 0.9),
+                  color: Colors.red.shade900.withValues(alpha: 0.92),
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: Text(_error!),
