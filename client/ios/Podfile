@@ -37,7 +37,33 @@ target 'Runner' do
 end
 
 post_install do |installer|
+  normalize_ios_build_settings = lambda do |config|
+    existing = config.build_settings['EXCLUDED_ARCHS[sdk=iphonesimulator*]']
+    tokens = case existing
+             when Array
+               existing.flat_map { |v| v.to_s.split(/\s+/) }
+             when String
+               existing.split(/\s+/)
+             else
+               []
+             end
+    tokens = (['$(inherited)'] + tokens + %w[i386 arm64]).reject(&:empty?).uniq
+    config.build_settings['EXCLUDED_ARCHS[sdk=iphonesimulator*]'] = tokens.join(' ')
+
+    deployment_target = config.build_settings['IPHONEOS_DEPLOYMENT_TARGET']
+    if deployment_target.nil? || deployment_target.to_f < 15.5
+      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.5'
+    end
+  end
+
   installer.pods_project.targets.each do |target|
     flutter_additional_ios_build_settings(target)
+    target.build_configurations.each do |config|
+      normalize_ios_build_settings.call(config)
+    end
+  end
+
+  installer.pods_project.build_configurations.each do |config|
+    normalize_ios_build_settings.call(config)
   end
 end

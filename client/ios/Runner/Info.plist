@@ -26,6 +26,10 @@
 	<string>Optional Face ID protection before unlocking PocketDesk or starting a session.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>PocketDesk discovers your PCs on your home LAN via mDNS and connects directly over WebRTC.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>PocketDesk uses the microphone for optional voice dictation to type text onto your paired PC.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>PocketDesk uses speech recognition to convert your spoken dictation into text sent to your paired PC.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_pocketdesk._tcp</string>

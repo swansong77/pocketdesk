@@ -22,6 +22,7 @@ Private, zero-backend, cross-platform remote desktop for your own PCs across **h
 | [Windows Host Setup](docs/setup/windows.md) | DXGI/MF, firewall ports `47989/TCP` + UDP ICE, Tray UI (`--tray`), Windows Service |
 | [macOS Host Setup](docs/setup/macos.md) | Screen Recording, Accessibility, Local Network, VideoToolbox H.264 |
 | [Linux Host Setup](docs/setup/linux.md) | X11/Wayland outputs, `/dev/uinput`, VAAPI/NVENC probes, Raspberry Pi WoL proxy |
+| [iOS Client Setup ($0 Paths)](docs/setup/ios.md) | Free Personal Apple ID signing, `x86_64`/Rosetta Simulator, unsigned `.ipa` for AltStore/Sideloadly |
 | [Tailscale & Wake-on-LAN](docs/setup/tailscale-wol.md) | Tailscale MagicDNS/IP pairing, BIOS/NIC WoL settings, `--headless-proxy` |
 
 ## Repository Layout
@@ -93,7 +94,7 @@ Publishing a version tag (`git tag v0.1.0 && git push origin v0.1.0`) or dispatc
 | **Windows Client** | `pocketdesk-client-windows-x86_64.zip` | Unzip and run `pocketdesk_client.exe` |
 | **macOS Client** | `pocketdesk-client-macos.zip` | Unzip and open `pocketdesk_client.app` |
 | **Linux Client** | `pocketdesk-client-linux-x86_64.tar.gz` | Extract and run `./pocketdesk_client` |
-| **iOS Client** | Built from source (`client/ios`) | Run `./scripts/install-client.sh --ios` and sign in Xcode |
+| **iOS Client ($0)** | `pocketdesk-client-ios-unsigned.ipa` (GitHub Actions workflow artifact from `.github/workflows/ios-unsigned-ipa.yml`, not a `release.yml` release asset) or source (`client/ios`) | Sideload unsigned `.ipa` via AltStore/Sideloadly, run `./scripts/install-client.sh --ios` / `--ios-ipa`, or use `./scripts/ios-sim-x86.sh` — see [iOS Setup](docs/setup/ios.md) |
 
 ### Option C: Clone & Run Local Scripts
 ```bash
@@ -108,8 +109,12 @@ cd pocketdesk
 # Build & install pd-agent on macOS/Linux (add --proxy-service for background WoL proxy)
 ./scripts/install-host.sh
 
-# Build & test Flutter client (--android, --macos, --ios, or --linux)
+# Build & test Flutter client (--android, --macos, --ios, --ios-ipa, or --linux)
 ./scripts/install-client.sh --android
+
+# Zero-fee ($0) iOS Simulator (x86_64/Rosetta) & unsigned .ipa packager
+./scripts/ios-sim-x86.sh
+./scripts/ios-unsigned-ipa.sh
 
 # Print setup diagnostics, generate pairing QR, and start hosting
 ./scripts/pair-and-serve.sh

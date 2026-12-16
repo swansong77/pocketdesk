@@ -1,0 +1,56 @@
+name: iOS Unsigned IPA (Zero-Fee)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+    branches:
+      - main
+    paths:
+      - "client/ios/**"
+      - "client/pubspec.yaml"
+      - "client/pubspec.lock"
+      - ".github/workflows/ios-unsigned-ipa.yml"
+
+jobs:
+  build-ios-unsigned-ipa:
+    name: Build Unsigned iOS IPA (AltStore / Sideloadly)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Configure Flutter and install Dart dependencies
+        working-directory: client
+        run: |
+          flutter config --no-enable-swift-package-manager
+          flutter pub get
+
+      - name: Install CocoaPods dependencies
+        working-directory: client/ios
+        run: pod install
+
+      - name: Build unsigned iOS Release app bundle
+        working-directory: client
+        run: flutter build ios --release --no-codesign --no-pub
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p dist/Payload
+          cp -R client/build/ios/iphoneos/Runner.app dist/Payload/Runner.app
+          (cd dist && zip -qr ../pocketdesk-client-ios-unsigned.ipa Payload)
+
+      - name: Verify IPA contents
+        run: |
+          unzip -l pocketdesk-client-ios-unsigned.ipa
+          unzip -l pocketdesk-client-ios-unsigned.ipa | grep -qE "Payload/Runner\.app/Info\.plist$"
+          unzip -l pocketdesk-client-ios-unsigned.ipa | grep -qE "Payload/Runner\.app/Runner$"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pocketdesk-client-ios-unsigned.ipa
+          path: pocketdesk-client-ios-unsigned.ipa

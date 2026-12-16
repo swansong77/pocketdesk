@@ -42,11 +42,11 @@ cargo run --release -p pd-agent -- --headless-proxy --port 47989
 ### Prerequisites
 - **Flutter SDK:** `3.24+` (tested with Flutter `3.50.3` / Dart `3.14.3`)
 - **Android:** Android SDK Platform 35/36, OpenJDK 17 (`client/android/build.gradle.kts` normalizes subproject `compileSdk` to `36` for `bonsoir_android` / `desktop_drop`).
-- **iOS / macOS:** Xcode 15+ and CocoaPods (`1.17+`). `client/ios/Podfile` sets `platform :ios, '15.5'` required by `google_mlkit_barcode_scanning` / `mobile_scanner`.
+- **iOS / macOS:** Xcode 15+ and CocoaPods (`1.17+`). `client/ios/Podfile` sets `platform :ios, '15.5'` required by `google_mlkit_barcode_scanning` / `mobile_scanner`. See [iOS Client Setup (Zero-Fee / $0)](setup/ios.md) for all three $0 iOS build/run paths (Personal Team, `x86_64`/Rosetta Simulator, and unsigned `.ipa`).
 - **Windows / Linux Desktop Client:** Standard Flutter desktop toolchains (`flutter config --enable-windows-desktop` / `--enable-linux-desktop`).
 
 ### Environment Variables (macOS Apple Silicon + External Storage Example)
-If building on a Mac where Xcode or SDKs live on an external volume:
+If building on a Mac where Xcode or SDKs live on an external volume (or when `xcode-select -p` points to `/Library/Developer/CommandLineTools`):
 ```bash
 export ANDROID_HOME=/Volumes/SamsungT7/Applications/android-sdk
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
@@ -70,9 +70,32 @@ flutter build apk --debug
 # Note: with mixed CocoaPods + SwiftPM plugins on Xcode 27+, use CocoaPods mode cleanly:
 flutter config --no-enable-swift-package-manager
 flutter build macos --debug
+```
 
-# Compile iOS Runner (codesign omitted for CI; add your Apple Team in Xcode for device install)
-flutter build ios --debug --no-codesign
+### Zero-Fee ($0) iOS Build, Lint & Packaging Commands
+All three zero-fee iOS paths work without paid Apple Developer secrets (see [docs/setup/ios.md](setup/ios.md) for full instructions, `CoreSimulator` mismatch notes, and sideloading steps):
+
+```bash
+# 1. Lint Info.plist and sync CocoaPods (from repo root)
+plutil -lint client/ios/Runner/Info.plist
+flutter config --no-enable-swift-package-manager
+(cd client && flutter pub get)
+(cd client/ios && pod install)
+
+# 2. Compile unsigned iOS Runner bundles (Debug & Release)
+(cd client && flutter build ios --debug --no-codesign --no-pub)
+(cd client && flutter build ios --release --no-codesign --no-pub)
+
+# 3. x86_64 / Rosetta iOS Simulator (Debug; auto-falls back to xcodebuild check if CoreSimulator is out of date)
+./scripts/ios-sim-x86.sh
+./scripts/ios-sim-x86.sh --build-only
+
+# 4. Build unsigned .ipa for AltStore / SideStore / Sideloadly (also runs in .github/workflows/ios-unsigned-ipa.yml)
+./scripts/ios-unsigned-ipa.sh   # outputs client/build/ios/pocketdesk-client-ios-unsigned.ipa
+
+# 5. Unified installer wrappers (runs analyze + tests first unless --skip-tests is passed)
+./scripts/install-client.sh --ios
+./scripts/install-client.sh --ios-ipa
 ```
 
 ## 3. UI Visual Snapshots (Golden Tests)
