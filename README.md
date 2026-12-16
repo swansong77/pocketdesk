@@ -94,7 +94,7 @@ Publishing a version tag (`git tag v0.1.0 && git push origin v0.1.0`) or dispatc
 | **Windows Client** | `pocketdesk-client-windows-x86_64.zip` | Unzip and run `pocketdesk_client.exe` |
 | **macOS Client** | `pocketdesk-client-macos.zip` | Unzip and open `pocketdesk_client.app` |
 | **Linux Client** | `pocketdesk-client-linux-x86_64.tar.gz` | Extract and run `./pocketdesk_client` |
-| **iOS Client ($0)** | `pocketdesk-client-ios-unsigned.ipa` (GitHub Actions workflow artifact from `.github/workflows/ios-unsigned-ipa.yml`, not a `release.yml` release asset) or source (`client/ios`) | Sideload unsigned `.ipa` via AltStore/Sideloadly, run `./scripts/install-client.sh --ios` / `--ios-ipa`, or use `./scripts/ios-sim-x86.sh` — see [iOS Setup](docs/setup/ios.md) |
+| **iOS Client ($0)** | `pocketdesk-client-ios-unsigned.ipa` (GitHub Release & `.github/workflows/ios-unsigned-ipa.yml`) or source (`client/ios`) | Sideload unsigned `.ipa` via AltStore / SideStore / Sideloadly, or run `./scripts/install-client.sh --ios` — see [iOS Setup](docs/setup/ios.md) |
 
 ### Option C: Clone & Run Local Scripts
 ```bash

@@ -170,8 +170,38 @@ jobs:
           name: pocketdesk-client-linux-x86_64.tar.gz
           path: pocketdesk-client-linux-x86_64.tar.gz
 
+  build-ios-unsigned-ipa:
+    name: iOS Client Unsigned IPA ($0)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Configure Flutter and install pods
+        working-directory: client
+        run: |
+          flutter config --no-enable-swift-package-manager
+          flutter pub get
+          cd ios && pod install
+
+      - name: Build unsigned iOS IPA
+        working-directory: client
+        run: |
+          flutter build ios --release --no-codesign --no-pub
+          mkdir -p ../dist/Payload
+          cp -R build/ios/iphoneos/Runner.app ../dist/Payload/Runner.app
+          (cd ../dist && zip -qr ../pocketdesk-client-ios-unsigned.ipa Payload)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pocketdesk-client-ios-unsigned.ipa
+          path: pocketdesk-client-ios-unsigned.ipa
+
   publish-release:
-    needs: [build-host, build-android, build-macos-client, build-windows-client, build-linux-client]
+    needs: [build-host, build-android, build-macos-client, build-windows-client, build-linux-client, build-ios-unsigned-ipa]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
