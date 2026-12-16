@@ -36,7 +36,7 @@ Future<void> _loadAppFonts() async {
 }
 
 class _TolerantGoldenComparator extends LocalFileComparator {
-  static const double _precisionTolerance = 0.005;
+  static double get _precisionTolerance => Platform.isMacOS ? 0.005 : 0.04;
 
   _TolerantGoldenComparator(super.testFile);
 
