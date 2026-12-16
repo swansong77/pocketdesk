@@ -302,6 +302,10 @@ EOF
     if [[ "$ROLE" != "proxy" ]]; then
       mode_flag="--serve"
     fi
+    local agent_bin="$PREFIX/pd-agent"
+    if [[ -x "/Applications/PocketDesk Host.app/Contents/MacOS/pd-agent" ]]; then
+      agent_bin="/Applications/PocketDesk Host.app/Contents/MacOS/pd-agent"
+    fi
     mkdir -p "$HOME/Library/LaunchAgents"
     cat > "$plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -311,7 +315,7 @@ EOF
   <key>Label</key><string>dev.pocketdesk.agent</string>
   <key>ProgramArguments</key>
   <array>
-    <string>$PREFIX/pd-agent</string>
+    <string>$agent_bin</string>
     <string>$mode_flag</string>
     <string>--port</string>
     <string>47989</string>
@@ -324,6 +328,74 @@ EOF
     launchctl unload "$plist" >/dev/null 2>&1 || true
     launchctl load "$plist"
     ok "Installed & loaded LaunchAgent: $plist ($mode_flag)"
+  fi
+}
+
+wrap_macos_host_app() {
+  if [[ "$OS_RAW" != "Darwin" || ! -x "$PREFIX/pd-agent" ]]; then
+    return 0
+  fi
+  local app_dir="/Applications/PocketDesk Host.app"
+  local app_bin="$app_dir/Contents/MacOS/pd-agent"
+  local plist="$app_dir/Contents/Info.plist"
+  local tmp_plist
+  tmp_plist="$(mktemp)"
+  cat > "$tmp_plist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleDisplayName</key><string>PocketDesk Host</string>
+  <key>CFBundleExecutable</key><string>pd-agent</string>
+  <key>CFBundleIdentifier</key><string>dev.pocketdesk.host</string>
+  <key>CFBundleName</key><string>PocketDesk Host</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.1.4</string>
+  <key>CFBundleVersion</key><string>5</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSScreenCaptureUsageDescription</key><string>PocketDesk Host captures your Mac screen to stream directly to your paired devices.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>PocketDesk Host advertises and accepts direct LAN connections from your paired devices.</string>
+</dict>
+</plist>
+EOF
+  if [[ -w "/Applications" ]]; then
+    mkdir -p "$app_dir/Contents/MacOS"
+    cp "$PREFIX/pd-agent" "$app_bin"
+    chmod 0755 "$app_bin"
+    cp "$tmp_plist" "$plist"
+    codesign --force --deep --sign - "$app_dir" >/dev/null 2>&1 || true
+  else
+    sudo mkdir -p "$app_dir/Contents/MacOS"
+    sudo install -m 0755 "$PREFIX/pd-agent" "$app_bin"
+    sudo install -m 0644 "$tmp_plist" "$plist"
+    sudo codesign --force --deep --sign - "$app_dir" >/dev/null 2>&1 || true
+  fi
+  rm -f "$tmp_plist"
+  if [[ -w "$PREFIX" ]]; then
+    ln -sf "$app_bin" "$PREFIX/pd-agent"
+  else
+    sudo ln -sf "$app_bin" "$PREFIX/pd-agent"
+  fi
+  ok "Wrapped macOS Host app bundle: $app_dir"
+}
+
+guide_macos_permissions() {
+  if [[ "$OS_RAW" != "Darwin" ]]; then
+    return 0
+  fi
+  "$PREFIX/pd-agent" --request-permissions >/dev/null 2>&1 || true
+  local check_out
+  check_out="$("$PREFIX/pd-agent" --setup-check 2>/dev/null || true)"
+  if printf '%s' "$check_out" | grep -q "ACTION NEEDED"; then
+    warn "macOS requires Screen Recording & Accessibility approval:"
+    echo "       • If running from Terminal: add your Terminal app (Terminal.app / iTerm.app) in System Settings."
+    echo "       • If running PocketDesk Host.app / background service: click '+' and pick '/Applications/PocketDesk Host.app'."
+    if confirm "Open macOS System Settings -> Privacy & Security now?"; then
+      open "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture" >/dev/null 2>&1 || true
+      open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" >/dev/null 2>&1 || true
+    fi
   fi
 }
 
@@ -357,10 +429,12 @@ install_host() {
     "$SRC_DIR/scripts/install-host.sh" --prefix "$PREFIX" --skip-tests
   fi
 
+  wrap_macos_host_app
   configure_linux_firewall_and_uinput
   if [[ "$INSTALL_SERVICE" -eq 1 ]]; then
     install_host_service
   fi
+  guide_macos_permissions
 
   log "Running host setup diagnostics..."
   "$PREFIX/pd-agent" --setup-check || true

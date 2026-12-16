@@ -16,7 +16,7 @@ use pd_signaling::mdns::MdnsAdvertiser;
 use pd_signaling::{run_signaling_server, SignalingState};
 use pd_system::{
     check_host_permissions, current_os_name, detect_lan_ipv4_addrs, detect_mac_addresses,
-    probe_tailscale_status, PeerStore,
+    probe_tailscale_status, request_host_permissions, PeerStore,
 };
 use qrcode::render::unicode;
 use qrcode::QrCode;
@@ -53,6 +53,10 @@ struct Cli {
     /// Print guided OS permissions, encoders, and network diagnostics
     #[arg(long)]
     setup_check: bool,
+
+    /// Trigger OS permission dialogs (macOS Screen Recording & Accessibility) and check status
+    #[arg(long)]
+    request_permissions: bool,
 
     /// List currently paired client devices
     #[arg(long)]
@@ -127,6 +131,18 @@ async fn main() -> Result<()> {
         let removed = store.remove_peer(&id)?;
         println!("Unpair {id}: {}", if removed { "removed" } else { "not found" });
         return Ok(());
+    }
+
+    if cli.request_permissions {
+        println!("Requesting OS permissions...");
+        let perms = request_host_permissions();
+        for perm in &perms {
+            let badge = if perm.granted { "PASS" } else { "ACTION NEEDED" };
+            println!("  [{badge}] {} — {}", perm.title, perm.details);
+        }
+        if !cli.setup_check && !cli.serve && !cli.print_qr && !cli.headless_proxy {
+            return Ok(());
+        }
     }
 
     if cli.setup_check {

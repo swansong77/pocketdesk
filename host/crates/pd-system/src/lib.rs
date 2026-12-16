@@ -93,7 +93,7 @@ pub fn check_host_permissions() -> Vec<PermissionCheck> {
                 details: if screen_ok {
                     "Screen Recording granted (CoreGraphics / ScreenCaptureKit active).".into()
                 } else {
-                    "Enable in System Settings -> Privacy & Security -> Screen & System Audio Recording.".into()
+                    "Enable in System Settings -> Privacy & Security -> Screen & System Audio Recording for your terminal app (e.g. Terminal / iTerm) or PocketDesk Host.app (run `pd-agent --request-permissions` to prompt).".into()
                 },
             },
             PermissionCheck {
@@ -103,7 +103,7 @@ pub fn check_host_permissions() -> Vec<PermissionCheck> {
                 details: if ax_ok {
                     "Accessibility granted (CGEvent mouse/keyboard injection active).".into()
                 } else {
-                    "Enable in System Settings -> Privacy & Security -> Accessibility.".into()
+                    "Enable in System Settings -> Privacy & Security -> Accessibility for your terminal app (e.g. Terminal / iTerm) or PocketDesk Host.app (run `pd-agent --request-permissions` to prompt).".into()
                 },
             },
         ]
@@ -143,4 +143,62 @@ pub fn check_host_permissions() -> Vec<PermissionCheck> {
     {
         vec![]
     }
+}
+
+/// Triggers native OS permission prompts where supported (macOS Screen Recording
+/// & Accessibility) so the host app or parent Terminal registers in System Settings,
+/// then returns the updated permission status checks.
+pub fn request_host_permissions() -> Vec<PermissionCheck> {
+    #[cfg(target_os = "macos")]
+    {
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGPreflightScreenCaptureAccess() -> bool;
+            fn CGRequestScreenCaptureAccess() -> bool;
+        }
+        #[link(name = "ApplicationServices", kind = "framework")]
+        extern "C" {
+            static kAXTrustedCheckOptionPrompt: *const std::ffi::c_void;
+            fn AXIsProcessTrusted() -> bool;
+            fn AXIsProcessTrustedWithOptions(options: *const std::ffi::c_void) -> bool;
+        }
+        #[link(name = "CoreFoundation", kind = "framework")]
+        extern "C" {
+            static kCFBooleanTrue: *const std::ffi::c_void;
+            static kCFTypeDictionaryKeyCallBacks: u8;
+            static kCFTypeDictionaryValueCallBacks: u8;
+            fn CFDictionaryCreate(
+                allocator: *const std::ffi::c_void,
+                keys: *const *const std::ffi::c_void,
+                values: *const *const std::ffi::c_void,
+                num_values: isize,
+                key_callbacks: *const u8,
+                value_callbacks: *const u8,
+            ) -> *const std::ffi::c_void;
+            fn CFRelease(cf: *const std::ffi::c_void);
+        }
+
+        unsafe {
+            if !CGPreflightScreenCaptureAccess() {
+                CGRequestScreenCaptureAccess();
+            }
+            if !AXIsProcessTrusted() {
+                let keys = [kAXTrustedCheckOptionPrompt];
+                let vals = [kCFBooleanTrue];
+                let opts = CFDictionaryCreate(
+                    std::ptr::null(),
+                    keys.as_ptr(),
+                    vals.as_ptr(),
+                    1,
+                    &kCFTypeDictionaryKeyCallBacks,
+                    &kCFTypeDictionaryValueCallBacks,
+                );
+                AXIsProcessTrustedWithOptions(opts);
+                if !opts.is_null() {
+                    CFRelease(opts);
+                }
+            }
+        }
+    }
+    check_host_permissions()
 }

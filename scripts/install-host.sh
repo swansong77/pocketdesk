@@ -70,10 +70,55 @@ else
   sudo install -m 0755 "$BIN_SRC" "$PREFIX/pd-agent"
 fi
 
+OS_NAME="$(uname -s)"
+if [[ "$OS_NAME" == "Darwin" ]]; then
+  APP_DIR="/Applications/PocketDesk Host.app"
+  APP_BIN="$APP_DIR/Contents/MacOS/pd-agent"
+  TMP_PLIST="$(mktemp)"
+  cat > "$TMP_PLIST" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleDisplayName</key><string>PocketDesk Host</string>
+  <key>CFBundleExecutable</key><string>pd-agent</string>
+  <key>CFBundleIdentifier</key><string>dev.pocketdesk.host</string>
+  <key>CFBundleName</key><string>PocketDesk Host</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.1.4</string>
+  <key>CFBundleVersion</key><string>5</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSScreenCaptureUsageDescription</key><string>PocketDesk Host captures your Mac screen to stream directly to your paired devices.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>PocketDesk Host advertises and accepts direct LAN connections from your paired devices.</string>
+</dict>
+</plist>
+EOF
+  if [[ -w "/Applications" ]]; then
+    mkdir -p "$APP_DIR/Contents/MacOS"
+    cp "$PREFIX/pd-agent" "$APP_BIN"
+    chmod 0755 "$APP_BIN"
+    cp "$TMP_PLIST" "$APP_DIR/Contents/Info.plist"
+    codesign --force --deep --sign - "$APP_DIR" >/dev/null 2>&1 || true
+  else
+    sudo mkdir -p "$APP_DIR/Contents/MacOS"
+    sudo install -m 0755 "$PREFIX/pd-agent" "$APP_BIN"
+    sudo install -m 0644 "$TMP_PLIST" "$APP_DIR/Contents/Info.plist"
+    sudo codesign --force --deep --sign - "$APP_DIR" >/dev/null 2>&1 || true
+  fi
+  rm -f "$TMP_PLIST"
+  if [[ -w "$PREFIX" ]]; then
+    ln -sf "$APP_BIN" "$PREFIX/pd-agent"
+  else
+    sudo ln -sf "$APP_BIN" "$PREFIX/pd-agent"
+  fi
+  echo "==> Wrapped macOS Host bundle: $APP_DIR"
+fi
+
 echo "==> Running host setup diagnostics..."
 "$PREFIX/pd-agent" --setup-check || true
 
-OS_NAME="$(uname -s)"
 if [[ "$OS_NAME" == "Linux" ]]; then
   if [[ ! -w /dev/uinput ]]; then
     echo ""
@@ -105,10 +150,11 @@ EOF
   fi
 elif [[ "$OS_NAME" == "Darwin" ]]; then
   echo ""
-  echo "[NOTE] Grant permissions in System Settings -> Privacy & Security when prompted:"
+  echo "[NOTE] Grant permissions to Terminal.app (for CLI runs) and '/Applications/PocketDesk Host.app' in System Settings -> Privacy & Security:"
   echo "  1. Screen & System Audio Recording"
   echo "  2. Accessibility"
   echo "  3. Local Network"
+  echo "  (Tip: run 'pd-agent --request-permissions' to trigger macOS prompts)"
   if [[ "$INSTALL_PROXY_SERVICE" -eq 1 ]]; then
     AGENT_PLIST="$HOME/Library/LaunchAgents/dev.pocketdesk.wol-proxy.plist"
     mkdir -p "$HOME/Library/LaunchAgents"
@@ -120,7 +166,7 @@ elif [[ "$OS_NAME" == "Darwin" ]]; then
   <key>Label</key><string>dev.pocketdesk.wol-proxy</string>
   <key>ProgramArguments</key>
   <array>
-    <string>$PREFIX/pd-agent</string>
+    <string>$APP_BIN</string>
     <string>--headless-proxy</string>
     <string>--port</string>
     <string>47989</string>
