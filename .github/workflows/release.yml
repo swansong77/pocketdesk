@@ -83,13 +83,14 @@ jobs:
           channel: stable
 
       - name: Configure persistent Android signing keystore (if secret present)
-        if: ${{ secrets.ANDROID_KEYSTORE_B64 != '' }}
         working-directory: client/android
         env:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
         run: |
-          echo "$ANDROID_KEYSTORE_B64" | base64 -d > release-keystore.jks
-          echo "POCKETDESK_KEYSTORE_PATH=$PWD/release-keystore.jks" >> "$GITHUB_ENV"
+          if [ -n "${ANDROID_KEYSTORE_B64:-}" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > release-keystore.jks
+            echo "POCKETDESK_KEYSTORE_PATH=$PWD/release-keystore.jks" >> "$GITHUB_ENV"
+          fi
 
       - name: Build Android APK
         working-directory: client
