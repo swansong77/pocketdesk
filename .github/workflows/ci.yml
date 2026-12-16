@@ -44,9 +44,8 @@ jobs:
         run: cargo run -p pd-agent -- --setup-check --print-qr
 
   flutter-client:
-    name: Flutter Client (macOS runner)
-    needs: [rust-host]
-    runs-on: macos-15
+    name: Flutter Client (ubuntu-latest)
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -56,9 +55,7 @@ jobs:
 
       - name: Configure Flutter and install deps
         working-directory: client
-        run: |
-          flutter config --no-enable-swift-package-manager
-          flutter pub get
+        run: flutter pub get
 
       - name: Static analysis
         working-directory: client
