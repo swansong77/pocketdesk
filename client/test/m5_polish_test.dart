@@ -128,11 +128,11 @@ void main() {
       );
 
       expect(find.text('Getting Started'), findsOneWidget);
-      expect(find.textContaining('bootstrap-windows.ps1'), findsOneWidget);
+      expect(find.textContaining('setup-windows.ps1'), findsOneWidget);
 
       await tester.tap(find.text('macOS'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('bootstrap-github.sh'), findsOneWidget);
+      expect(find.textContaining('setup.sh'), findsOneWidget);
 
       await tester.tap(find.text('Pair Your First PC'));
       await tester.pumpAndSettle();

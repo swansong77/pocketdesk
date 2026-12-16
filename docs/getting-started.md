@@ -12,36 +12,40 @@ Control your own Windows, macOS, and Linux PCs from your phone, tablet, or anoth
 
 ---
 
-## Step 1 · Install & Start the Host on Your PC
+## Step 1 · One-Stop Setup (Host, Client & Tailscale)
 
-Pick your PC's operating system:
+Run the one-stop setup script on each PC—it automatically installs/verifies **Tailscale**, installs **PocketDesk Host (`pd-agent`)** and/or **Desktop Client**, configures firewall & input permissions, and runs a health check:
 
 ### Windows 10 / 11 (PowerShell)
 ```powershell
-irm https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/bootstrap-windows.ps1 | iex
+irm https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup-windows.ps1 | iex
 ```
 Start the host and display your pairing QR code:
 ```powershell
 pd-agent --setup-check --serve --print-qr
 ```
 - **Daily background use:** `pd-agent --tray` (system tray app) or `pd-agent --install-service` (run as Admin to control UAC & lock screen).
-- **Firewall:** Allow `pd-agent.exe` on **Private** and **Tailscale** networks (`47989/TCP` + UDP for WebRTC).
+- **Firewall & Tailscale:** `setup-windows.ps1` offers to install official Tailscale via `winget`, check `tailscale status --json`, and open `47989/TCP` in Windows Firewall.
 - Full details: [Windows Host Setup](setup/windows.md)
 
 ### macOS (Apple Silicon & Intel)
 ```bash
-curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/bootstrap-github.sh | bash
+curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash
+```
+Or specify `--role host`, `--role client`, `--role both`, `--role proxy --service`, or `--doctor`:
+```bash
 pd-agent --setup-check --serve --print-qr
 ```
+- `setup.sh` ensures Tailscale is installed/linked (`tailscale` CLI in `PATH`), checks sign-in (`tailscale up`), and can install `/Applications/PocketDesk.app` cleanly.
 - Grant **Screen Recording**, **Accessibility**, and **Local Network** permissions in **System Settings → Privacy & Security** when prompted.
 - Full details: [macOS Host Setup](setup/macos.md)
 
 ### Linux (Desktop or Headless)
 ```bash
-curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/bootstrap-github.sh | bash
+curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash -s -- --role both --firewall
 pd-agent --setup-check --serve --print-qr
 ```
-- Ensure your user has access to `/dev/uinput` for mouse/keyboard injection and open `47989/TCP` + UDP if using `ufw`/`firewalld`.
+- `setup.sh` checks/installs Tailscale (`tailscaled`), sets up `/dev/uinput` (`input` group + udev rule), opens `47989/tcp` on `ufw`/`firewalld`, and installs the desktop client launcher.
 - Full details: [Linux Host Setup](setup/linux.md)
 
 ---

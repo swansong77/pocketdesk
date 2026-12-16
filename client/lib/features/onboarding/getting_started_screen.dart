@@ -36,21 +36,21 @@ class _GettingStartedScreenState extends State<GettingStartedScreen> {
   String get _installCommand {
     switch (_selectedOs) {
       case _HostOs.windows:
-        return r'irm https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/bootstrap-windows.ps1 | iex';
+        return r'irm https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup-windows.ps1 | iex';
       case _HostOs.macos:
       case _HostOs.linux:
-        return 'curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/bootstrap-github.sh | bash';
+        return 'curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash';
     }
   }
 
   String get _osNotes {
     switch (_selectedOs) {
       case _HostOs.windows:
-        return 'Allow pd-agent.exe on Private and Tailscale firewall networks (TCP 47989 + WebRTC UDP). Use --tray for taskbar mode or --install-service for lock-screen control.';
+        return 'One-stop installer checks/installs Tailscale, pd-agent.exe, Desktop Client, and Windows Firewall (TCP 47989 + UDP). Use --tray or --install-service for background mode.';
       case _HostOs.macos:
-        return 'Enable Screen Recording, Accessibility, and Local Network for pd-agent (or your terminal) in System Settings > Privacy & Security.';
+        return 'One-stop installer checks/links Tailscale CLI, pd-agent, and PocketDesk.app. Enable Screen Recording, Accessibility, and Local Network in System Settings > Privacy & Security.';
       case _HostOs.linux:
-        return 'Grant /dev/uinput access for mouse/keyboard injection and open TCP 47989 + UDP WebRTC if a local firewall is active.';
+        return 'One-stop installer checks/installs Tailscale, pd-agent, /dev/uinput access, ufw/firewalld rules, and Desktop Client.';
     }
   }
 

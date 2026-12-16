@@ -420,9 +420,9 @@
         </div>
 
         <div id="os-win" class="tab-panel active">
-          <p>Run in <strong>PowerShell</strong> to install <code>pd-agent.exe</code> and verify permissions/firewall:</p>
+          <p>Run the one-stop setup in <strong>PowerShell</strong> to install Tailscale, <code>pd-agent.exe</code>, Windows Firewall rules, and/or the Desktop Client:</p>
           <div class="code-wrap">
-            <code id="cmd-win">irm https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/bootstrap-windows.ps1 | iex</code>
+            <code id="cmd-win">irm https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup-windows.ps1 | iex</code>
             <button class="copy-btn" onclick="copyCmd('cmd-win', this)">Copy</button>
           </div>
           <p>Then launch the host and print your QR pairing code (or use <code>pd-agent --tray</code> / <code>--install-service</code>):</p>
@@ -430,16 +430,16 @@
             <code id="cmd-win-run">pd-agent --setup-check --serve --print-qr</code>
             <button class="copy-btn" onclick="copyCmd('cmd-win-run', this)">Copy</button>
           </div>
-          <p>Allow <code>pd-agent.exe</code> on <strong>Private</strong> &amp; <strong>Tailscale</strong> firewalls (TCP <code>47989</code> + WebRTC UDP).</p>
+          <p>Includes Tailscale status check and Private/Tailscale firewall setup (TCP <code>47989</code> + WebRTC UDP).</p>
         </div>
 
         <div id="os-mac" class="tab-panel">
-          <p>Install and build <code>pd-agent</code> via Terminal:</p>
+          <p>Run the one-stop setup in Terminal (installs &amp; links Tailscale CLI, <code>pd-agent</code>, and/or <code>PocketDesk.app</code>):</p>
           <div class="code-wrap">
-            <code id="cmd-mac">curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/bootstrap-github.sh | bash</code>
+            <code id="cmd-mac">curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash</code>
             <button class="copy-btn" onclick="copyCmd('cmd-mac', this)">Copy</button>
           </div>
-          <p>Start hosting and show the QR code:</p>
+          <p>Start hosting and show the QR code (run <code>setup.sh --doctor</code> anytime to verify):</p>
           <div class="code-wrap">
             <code id="cmd-mac-run">pd-agent --setup-check --serve --print-qr</code>
             <button class="copy-btn" onclick="copyCmd('cmd-mac-run', this)">Copy</button>
@@ -448,12 +448,12 @@
         </div>
 
         <div id="os-linux" class="tab-panel">
-          <p>Install <code>pd-agent</code> on Ubuntu/Debian/Arch/Fedora:</p>
+          <p>One-stop setup on Ubuntu/Debian/Arch/Fedora (installs Tailscale, <code>pd-agent</code>, <code>/dev/uinput</code> rule, <code>ufw</code>/<code>firewalld</code> &amp; Desktop Client):</p>
           <div class="code-wrap">
-            <code id="cmd-linux">curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/bootstrap-github.sh | bash</code>
+            <code id="cmd-linux">curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash -s -- --role both --firewall</code>
             <button class="copy-btn" onclick="copyCmd('cmd-linux', this)">Copy</button>
           </div>
-          <p>Verify display + <code>/dev/uinput</code> access and print QR:</p>
+          <p>Verify display + <code>/dev/uinput</code> access + Tailscale and print QR:</p>
           <div class="code-wrap">
             <code id="cmd-linux-run">pd-agent --setup-check --serve --print-qr</code>
             <button class="copy-btn" onclick="copyCmd('cmd-linux-run', this)">Copy</button>
@@ -461,9 +461,9 @@
         </div>
 
         <div id="os-proxy" class="tab-panel">
-          <p>Want to wake a sleeping wired desktop while away from home over Tailscale? Install an always-on WoL Proxy on any Mac/Linux/Raspberry Pi staying on your home LAN:</p>
+          <p>Want to wake a sleeping wired desktop while away from home over Tailscale? Install Tailscale + an always-on WoL Proxy on any Mac/Linux/Raspberry Pi staying on your home LAN:</p>
           <div class="code-wrap">
-            <code id="cmd-proxy">curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/bootstrap-github.sh | bash -s -- --proxy-service</code>
+            <code id="cmd-proxy">curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash -s -- --role proxy --service</code>
             <button class="copy-btn" onclick="copyCmd('cmd-proxy', this)">Copy</button>
           </div>
           <p>Then open <strong>⋯ → WoL Proxy &amp; Biometrics</strong> on your desktop card in PocketDesk and pick that proxy node.</p>

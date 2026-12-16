@@ -58,32 +58,34 @@ pocketdesk/
 
 ## Install & Run via GitHub
 
-### Option A: One-Liner Installers (Prebuilt Release or Auto-Build from Source)
+### Option A: One-Stop Setup Tools (Host, Client, Tailscale, Firewall & Diagnostics)
 
-Each installer checks `https://github.com/swansong77/pocketdesk/releases/latest` first and falls back to shallow-cloning `main` and building locally if no matching prebuilt binary is published yet.
+Each one-stop setup script installs/checks **official Tailscale**, installs **PocketDesk Host (`pd-agent`)** and/or **Desktop Client**, configures firewall/`/dev/uinput` permissions, and runs diagnostics (`--doctor`):
 
-**Windows Host (PowerShell):**
+**Windows 10/11 (PowerShell — Host, Client, or Both + Tailscale):**
 ```powershell
-irm https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/bootstrap-windows.ps1 | iex
+irm https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup-windows.ps1 | iex
 ```
-Runs `pd-agent.exe --setup-check`, installs into `%LOCALAPPDATA%\PocketDesk\bin`, and adds it to your User `PATH`. Then launch:
+Or non-interactively:
 ```powershell
-pd-agent --serve --print-qr        # Interactive console + pairing QR
-pd-agent --tray                    # Windows System Tray UI
-pd-agent --install-service         # (Admin) Windows Lock-Screen / UAC service
+# Host + Client + Tailscale + Firewall + Start Hosting
+.\scripts\setup-windows.ps1 -Role Both -ConfigureFirewall -StartServe
+.\scripts\setup-windows.ps1 -Role Doctor
 ```
 
-**macOS / Linux Host & WoL Proxy:**
+**macOS / Linux (Host, Client, Both, WoL Proxy, Android/iOS + Tailscale):**
 ```bash
-# Install pd-agent host agent
-curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/bootstrap-github.sh | bash
+# Interactive one-stop setup (Host / Client / Both / Proxy / Doctor + Tailscale)
+curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash
 
-# Install & auto-start always-on headless Tailscale WoL Proxy service (systemd / LaunchAgent)
-curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/bootstrap-github.sh | bash -s -- --proxy-service
-
-# Build & test Flutter desktop/mobile client from GitHub
-curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/bootstrap-github.sh | bash -s -- --client
+# Non-interactive examples:
+curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash -s -- --role both --firewall --yes
+curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash -s -- --role proxy --service --yes
+curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash -s -- --role client --android --ios --yes
+curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash -s -- --doctor
 ```
+
+*(Minimal legacy host bootstrappers remain at `scripts/bootstrap-windows.ps1` and `scripts/bootstrap-github.sh`.)*
 
 ### Option B: Prebuilt GitHub Release Artifacts (`v*` Tags / Releases)
 Publishing a version tag (`git tag v0.1.0 && git push origin v0.1.0`) or dispatching `.github/workflows/release.yml` produces ready-to-run artifacts on GitHub Releases:

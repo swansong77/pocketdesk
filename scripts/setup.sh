@@ -1,0 +1,560 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# PocketDesk One-Stop Setup Tool (macOS & Linux)
+# Installs and verifies Tailscale, PocketDesk Host (pd-agent), and/or PocketDesk Client.
+#
+# Usage:
+#   ./scripts/setup.sh [options]
+#   curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash -s -- [options]
+#
+# Options:
+#   --role <host|client|both|proxy|doctor>  Component(s) to set up (interactive if TTY & omitted)
+#   --with-tailscale                        Install & sign into official Tailscale (default)
+#   --no-tailscale                          Skip Tailscale setup (LAN-only)
+#   --firewall                              Configure local firewall rule for 47989/TCP (Linux ufw/firewalld)
+#   --service                               Install & start background WoL proxy / headless service
+#   --android                               Download Android APK (and adb install if device connected)
+#   --ios                                   Download unsigned iOS IPA for AltStore / Sideloadly
+#   --from-source                           Build binaries from source instead of GitHub Releases
+#   --start                                 Launch `pd-agent --setup-check --serve --print-qr` after install
+#   --doctor                                Alias for `--role doctor` (verify Tailscale, host, client, perms)
+#   --prefix <dir>                          Host binary install directory (default: /usr/local/bin)
+#   -y, --yes                               Accept defaults without interactive prompts
+#   -h, --help                              Show this help text
+
+REPO="swansong77/pocketdesk"
+BRANCH="main"
+ROLE=""
+WITH_TAILSCALE=1
+CONFIGURE_FIREWALL=0
+INSTALL_SERVICE=0
+GET_ANDROID=0
+GET_IOS=0
+FROM_SOURCE=0
+START_HOST=0
+AUTO_YES=0
+PREFIX="${POCKETDESK_PREFIX:-/usr/local/bin}"
+SRC_DIR="${POCKETDESK_DIR:-$HOME/.pocketdesk}"
+DOWNLOADS_DIR="${POCKETDESK_DOWNLOADS:-$HOME/Downloads}"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --role)
+      ROLE="${2:-}"
+      shift 2
+      ;;
+    --host)            ROLE="host"; shift ;;
+    --client)          ROLE="client"; shift ;;
+    --both)            ROLE="both"; shift ;;
+    --proxy)           ROLE="proxy"; INSTALL_SERVICE=1; shift ;;
+    --doctor)          ROLE="doctor"; shift ;;
+    --with-tailscale)  WITH_TAILSCALE=1; shift ;;
+    --no-tailscale)    WITH_TAILSCALE=0; shift ;;
+    --firewall)        CONFIGURE_FIREWALL=1; shift ;;
+    --service)         INSTALL_SERVICE=1; shift ;;
+    --android)         GET_ANDROID=1; shift ;;
+    --ios)             GET_IOS=1; shift ;;
+    --from-source)     FROM_SOURCE=1; shift ;;
+    --start)           START_HOST=1; shift ;;
+    --prefix)          PREFIX="${2:-/usr/local/bin}"; shift 2 ;;
+    -y|--yes)          AUTO_YES=1; shift ;;
+    -h|--help)
+      sed -n '4,25p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' || true
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+OS_RAW="$(uname -s)"
+ARCH_RAW="$(uname -m)"
+
+log()  { printf "\033[1;36m==>\033[0m %s\n" "$*"; }
+ok()   { printf "  \033[1;32m[OK]\033[0m %s\n" "$*"; }
+warn() { printf "  \033[1;33m[!]\033[0m  %s\n" "$*"; }
+fail() { printf "  \033[1;31m[X]\033[0m  %s\n" "$*" >&2; }
+
+confirm() {
+  local prompt="$1"
+  if [[ "$AUTO_YES" -eq 1 || ! -t 0 ]]; then
+    return 0
+  fi
+  read -r -p "$prompt [Y/n]: " ans
+  [[ -z "$ans" || "$ans" =~ ^[Yy]$ ]]
+}
+
+choose_role_interactive() {
+  if [[ -n "$ROLE" ]]; then
+    return
+  fi
+  if [[ ! -t 0 || "$AUTO_YES" -eq 1 ]]; then
+    ROLE="host"
+    return
+  fi
+  echo ""
+  echo "PocketDesk One-Stop Setup ($OS_RAW / $ARCH_RAW)"
+  echo "  1) Host PC        (share this computer + Tailscale + QR pairing)"
+  echo "  2) Desktop Client (control other PCs + Tailscale)"
+  echo "  3) Host + Client  (full two-way PC-to-PC + Tailscale)"
+  echo "  4) WoL Proxy Node (always-on headless Tailscale Wake-on-LAN proxy)"
+  echo "  5) Doctor Check   (verify Tailscale, host, client, firewall & permissions)"
+  echo ""
+  read -r -p "Select option [1-5, default 1]: " choice
+  case "${choice:-1}" in
+    1) ROLE="host" ;;
+    2) ROLE="client" ;;
+    3) ROLE="both" ;;
+    4) ROLE="proxy"; INSTALL_SERVICE=1 ;;
+    5) ROLE="doctor" ;;
+    *) echo "Invalid selection: $choice" >&2; exit 1 ;;
+  esac
+}
+
+find_tailscale_bin() {
+  if command -v tailscale >/dev/null 2>&1; then
+    command -v tailscale
+    return 0
+  fi
+  if [[ "$OS_RAW" == "Darwin" && -x "/Applications/Tailscale.app/Contents/MacOS/Tailscale" ]]; then
+    echo "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+    return 0
+  fi
+  return 1
+}
+
+ensure_macos_tailscale_cli_symlink() {
+  local ts_app_bin="/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+  if [[ "$OS_RAW" == "Darwin" && -x "$ts_app_bin" ]] && ! command -v tailscale >/dev/null 2>&1; then
+    local target_dir="/usr/local/bin"
+    if [[ -d "/opt/homebrew/bin" && -w "/opt/homebrew/bin" ]]; then
+      target_dir="/opt/homebrew/bin"
+    fi
+    log "Linking Tailscale CLI into $target_dir/tailscale for PocketDesk discovery..."
+    if [[ -w "$target_dir" ]]; then
+      ln -sf "$ts_app_bin" "$target_dir/tailscale"
+    else
+      sudo mkdir -p "$target_dir"
+      sudo ln -sf "$ts_app_bin" "$target_dir/tailscale"
+    fi
+  fi
+}
+
+install_tailscale() {
+  local ts_bin
+  if ts_bin="$(find_tailscale_bin)"; then
+    ok "Tailscale found: $ts_bin"
+  else
+    log "Tailscale not detected; installing official Tailscale client..."
+    if [[ "$OS_RAW" == "Darwin" ]]; then
+      if command -v brew >/dev/null 2>&1; then
+        brew install --cask tailscale || brew install tailscale
+      else
+        fail "Homebrew not found. Install Tailscale from https://tailscale.com/download/mac and re-run."
+        return 1
+      fi
+    elif [[ "$OS_RAW" == "Linux" ]]; then
+      if ! command -v curl >/dev/null 2>&1; then
+        fail "curl is required to install Tailscale on Linux."
+        return 1
+      fi
+      curl -fsSL https://tailscale.com/install.sh | sh
+      if command -v systemctl >/dev/null 2>&1; then
+        sudo systemctl enable --now tailscaled || true
+      fi
+    else
+      fail "Unsupported OS for automatic Tailscale setup: $OS_RAW"
+      return 1
+    fi
+    ts_bin="$(find_tailscale_bin)" || {
+      fail "Tailscale installation finished, but CLI binary was not found."
+      return 1
+    }
+  fi
+
+  ensure_macos_tailscale_cli_symlink
+
+  if [[ "$OS_RAW" == "Darwin" && -d "/Applications/Tailscale.app" ]]; then
+    open -ga "/Applications/Tailscale.app" >/dev/null 2>&1 || true
+    sleep 1
+  fi
+
+  # Check authentication / backend state cleanly with Python or grep.
+  local status_json=""
+  if status_json="$("$ts_bin" status --json 2>/dev/null || true)" && [[ -n "$status_json" ]]; then
+    local state ip dns
+    state="$(printf '%s' "$status_json" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("BackendState",""))' 2>/dev/null || true)"
+    if [[ "$state" != "Running" ]]; then
+      warn "Tailscale is installed (state: ${state:-Stopped}) but not connected."
+      if confirm "Run 'tailscale up' now to sign in to your tailnet?"; then
+        if [[ "$OS_RAW" == "Linux" ]]; then
+          sudo "$ts_bin" up || true
+        else
+          "$ts_bin" up || true
+        fi
+        status_json="$("$ts_bin" status --json 2>/dev/null || true)"
+      fi
+    fi
+
+    if [[ -n "$status_json" ]]; then
+      ip="$(printf '%s' "$status_json" | python3 -c 'import json,sys; d=json.load(sys.stdin); ips=(d.get("Self") or {}).get("TailscaleIPs") or []; print(next((x for x in ips if "." in x), ips[0] if ips else ""))' 2>/dev/null || true)"
+      dns="$(printf '%s' "$status_json" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(((d.get("Self") or {}).get("DNSName") or "").rstrip("."))' 2>/dev/null || true)"
+      if [[ -n "$ip" ]]; then
+        ok "Tailscale active: $ip (${dns:-no-magicdns})"
+      else
+        warn "Tailscale not signed in yet. Open Tailscale or run 'tailscale up' later."
+      fi
+    fi
+  else
+    warn "Tailscale daemon is not responding yet. Start Tailscale.app (macOS) or 'sudo systemctl start tailscaled' (Linux), then run 'tailscale up'."
+  fi
+}
+
+ensure_repo_clone() {
+  local script_file="${BASH_SOURCE[0]:-}"
+  if [[ -n "$script_file" && -f "$(cd "$(dirname "$script_file")/.." 2>/dev/null && pwd)/host/Cargo.toml" ]]; then
+    SRC_DIR="$(cd "$(dirname "$script_file")/.." && pwd)"
+    return 0
+  fi
+  if ! command -v git >/dev/null 2>&1; then
+    fail "git is required for source installs."
+    exit 1
+  fi
+  if [[ -d "$SRC_DIR/.git" ]]; then
+    log "Updating clone in $SRC_DIR..."
+    git -C "$SRC_DIR" fetch --depth 1 origin "$BRANCH"
+    git -C "$SRC_DIR" checkout -B "$BRANCH" "origin/$BRANCH"
+  else
+    log "Cloning https://github.com/$REPO.git ($BRANCH) into $SRC_DIR..."
+    git clone --depth 1 --branch "$BRANCH" "https://github.com/$REPO.git" "$SRC_DIR"
+  fi
+}
+
+release_asset_for_host() {
+  case "${OS_RAW}:${ARCH_RAW}" in
+    Darwin:arm64) echo "pocketdesk-host-macos-arm64.tar.gz" ;;
+    Linux:x86_64) echo "pocketdesk-host-linux-x86_64.tar.gz" ;;
+    *)            echo "" ;;
+  esac
+}
+
+configure_linux_firewall_and_uinput() {
+  if [[ "$OS_RAW" != "Linux" ]]; then
+    return 0
+  fi
+  if [[ ! -w /dev/uinput ]]; then
+    warn "/dev/uinput is not writable by $USER."
+    if confirm "Add udev rule for /dev/uinput and add $USER to 'input' group (requires sudo)?"; then
+      sudo usermod -aG input "$USER"
+      echo 'KERNEL=="uinput", MODE="0660", GROUP="input"' | sudo tee /etc/udev/rules.d/99-pocketdesk-uinput.rules >/dev/null
+      sudo udevadm control --reload-rules && sudo udevadm trigger
+      ok "Configured /dev/uinput rule (log out/in if group membership doesn't apply immediately)."
+    fi
+  else
+    ok "/dev/uinput is writable."
+  fi
+
+  if [[ "$CONFIGURE_FIREWALL" -eq 1 ]] || command -v ufw >/dev/null 2>&1 || command -v firewall-cmd >/dev/null 2>&1; then
+    if [[ "$CONFIGURE_FIREWALL" -eq 1 ]] || confirm "Allow PocketDesk port 47989/tcp in the local firewall?"; then
+      if command -v ufw >/dev/null 2>&1; then
+        sudo ufw allow 47989/tcp comment "PocketDesk signaling" || true
+        sudo ufw allow in on tailscale0 to any comment "PocketDesk over Tailscale" || true
+        ok "Configured ufw rules."
+      elif command -v firewall-cmd >/dev/null 2>&1; then
+        sudo firewall-cmd --permanent --add-port=47989/tcp || true
+        sudo firewall-cmd --reload || true
+        ok "Configured firewalld rule for 47989/tcp."
+      fi
+    fi
+  fi
+}
+
+install_host_service() {
+  if [[ "$OS_RAW" == "Linux" ]] && command -v systemctl >/dev/null 2>&1; then
+    local unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+    mkdir -p "$unit_dir"
+    local mode_flag="--headless-proxy"
+    if [[ "$ROLE" != "proxy" ]]; then
+      mode_flag="--serve"
+    fi
+    cat > "$unit_dir/pocketdesk-host.service" <<EOF
+[Unit]
+Description=PocketDesk Host Agent ($mode_flag)
+After=network-online.target
+
+[Service]
+ExecStart=$PREFIX/pd-agent $mode_flag --port 47989
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
+EOF
+    systemctl --user daemon-reload
+    systemctl --user enable --now pocketdesk-host.service
+    ok "Installed & started systemd user service: pocketdesk-host.service ($mode_flag)"
+  elif [[ "$OS_RAW" == "Darwin" ]]; then
+    local plist="$HOME/Library/LaunchAgents/dev.pocketdesk.agent.plist"
+    local mode_flag="--headless-proxy"
+    if [[ "$ROLE" != "proxy" ]]; then
+      mode_flag="--serve"
+    fi
+    mkdir -p "$HOME/Library/LaunchAgents"
+    cat > "$plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.pocketdesk.agent</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$PREFIX/pd-agent</string>
+    <string>$mode_flag</string>
+    <string>--port</string>
+    <string>47989</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+</dict>
+</plist>
+EOF
+    launchctl unload "$plist" >/dev/null 2>&1 || true
+    launchctl load "$plist"
+    ok "Installed & loaded LaunchAgent: $plist ($mode_flag)"
+  fi
+}
+
+install_host() {
+  log "Installing PocketDesk Host Agent (pd-agent)..."
+  local asset
+  asset="$(release_asset_for_host)"
+  local installed=0
+  if [[ "$FROM_SOURCE" -eq 0 && -n "$asset" ]]; then
+    local url="https://github.com/$REPO/releases/latest/download/$asset"
+    local tmp_dir
+    tmp_dir="$(mktemp -d)"
+    if curl -fsSL "$url" -o "$tmp_dir/$asset" 2>/dev/null; then
+      tar -xzf "$tmp_dir/$asset" -C "$tmp_dir"
+      mkdir -p "$PREFIX" 2>/dev/null || true
+      if [[ -w "$PREFIX" ]]; then
+        install -m 0755 "$tmp_dir/pd-agent" "$PREFIX/pd-agent"
+      else
+        sudo install -m 0755 "$tmp_dir/pd-agent" "$PREFIX/pd-agent"
+      fi
+      ok "Installed prebuilt pd-agent to $PREFIX/pd-agent"
+      installed=1
+    else
+      warn "Could not download $asset from releases; falling back to source build."
+    fi
+    rm -rf "$tmp_dir"
+  fi
+
+  if [[ "$installed" -eq 0 ]]; then
+    ensure_repo_clone
+    "$SRC_DIR/scripts/install-host.sh" --prefix "$PREFIX" --skip-tests
+  fi
+
+  configure_linux_firewall_and_uinput
+  if [[ "$INSTALL_SERVICE" -eq 1 ]]; then
+    install_host_service
+  fi
+
+  log "Running host setup diagnostics..."
+  "$PREFIX/pd-agent" --setup-check || true
+}
+
+install_desktop_client() {
+  log "Installing PocketDesk Desktop Client..."
+  if [[ "$FROM_SOURCE" -eq 1 ]]; then
+    ensure_repo_clone
+    "$SRC_DIR/scripts/install-client.sh"
+    return
+  fi
+
+  local tmp_dir
+  tmp_dir="$(mktemp -d)"
+  if [[ "$OS_RAW" == "Darwin" ]]; then
+    local asset="pocketdesk-client-macos.zip"
+    local url="https://github.com/$REPO/releases/latest/download/$asset"
+    if curl -fsSL "$url" -o "$tmp_dir/$asset"; then
+      ditto -xk "$tmp_dir/$asset" "$tmp_dir/out"
+      local app_src
+      app_src="$(find "$tmp_dir/out" -maxdepth 2 -name "*.app" | head -n 1)"
+      if [[ -n "$app_src" ]]; then
+        rm -rf "/Applications/PocketDesk.app" 2>/dev/null || sudo rm -rf "/Applications/PocketDesk.app"
+        if [[ -w "/Applications" ]]; then
+          cp -R "$app_src" "/Applications/PocketDesk.app"
+          xattr -dr com.apple.quarantine "/Applications/PocketDesk.app" 2>/dev/null || true
+        else
+          sudo cp -R "$app_src" "/Applications/PocketDesk.app"
+          sudo xattr -dr com.apple.quarantine "/Applications/PocketDesk.app" 2>/dev/null || true
+        fi
+        ok "Installed client to /Applications/PocketDesk.app"
+      else
+        fail "No .app bundle found inside $asset"
+      fi
+    else
+      warn "Failed downloading $asset; building from source..."
+      ensure_repo_clone
+      "$SRC_DIR/scripts/install-client.sh" --macos
+    fi
+  elif [[ "$OS_RAW" == "Linux" && "$ARCH_RAW" == "x86_64" ]]; then
+    local asset="pocketdesk-client-linux-x86_64.tar.gz"
+    local url="https://github.com/$REPO/releases/latest/download/$asset"
+    local install_dir="$HOME/.local/opt/pocketdesk-client"
+    if curl -fsSL "$url" -o "$tmp_dir/$asset"; then
+      rm -rf "$install_dir"
+      mkdir -p "$install_dir" "$HOME/.local/bin" "$HOME/.local/share/applications"
+      tar -xzf "$tmp_dir/$asset" -C "$install_dir"
+      ln -sf "$install_dir/pocketdesk_client" "$HOME/.local/bin/pocketdesk_client"
+      cat > "$HOME/.local/share/applications/pocketdesk.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=PocketDesk
+Comment=Private Remote Desktop over LAN and Tailscale
+Exec=$install_dir/pocketdesk_client
+Categories=Network;RemoteAccess;
+Terminal=false
+EOF
+      ok "Installed client to $install_dir (symlinked at ~/.local/bin/pocketdesk_client)"
+    else
+      warn "Failed downloading $asset; building from source..."
+      ensure_repo_clone
+      "$SRC_DIR/scripts/install-client.sh" --linux
+    fi
+  else
+    warn "No prebuilt desktop client archive for $OS_RAW/$ARCH_RAW; building from source..."
+    ensure_repo_clone
+    "$SRC_DIR/scripts/install-client.sh"
+  fi
+  rm -rf "$tmp_dir"
+}
+
+download_mobile_packages() {
+  mkdir -p "$DOWNLOADS_DIR"
+  if [[ "$GET_ANDROID" -eq 1 ]]; then
+    local apk_path="$DOWNLOADS_DIR/pocketdesk-client-android.apk"
+    log "Downloading Android APK to $apk_path..."
+    curl -fsSL "https://github.com/$REPO/releases/latest/download/pocketdesk-client-android.apk" -o "$apk_path"
+    ok "Saved: $apk_path"
+    if command -v adb >/dev/null 2>&1; then
+      local devs
+      devs="$(adb devices | awk 'NR>1 && $2=="device" {print $1}')"
+      if [[ -n "$devs" ]]; then
+        if confirm "Detected Android device via adb ($devs). Install APK now?"; then
+          adb install -r "$apk_path" && ok "Installed APK onto attached Android device."
+        fi
+      fi
+    fi
+  fi
+
+  if [[ "$GET_IOS" -eq 1 ]]; then
+    local ipa_path="$DOWNLOADS_DIR/pocketdesk-client-ios-unsigned.ipa"
+    log "Downloading unsigned iOS IPA (\$0 sideload) to $ipa_path..."
+    curl -fsSL "https://github.com/$REPO/releases/latest/download/pocketdesk-client-ios-unsigned.ipa" -o "$ipa_path"
+    ok "Saved: $ipa_path"
+    echo "    Sideload onto iPhone/iPad using AltStore, SideStore, or Sideloadly (free Apple ID)."
+  fi
+}
+
+run_doctor() {
+  echo ""
+  log "PocketDesk One-Stop Doctor ($OS_RAW / $ARCH_RAW)"
+  local ts_bin=""
+  if ts_bin="$(find_tailscale_bin)"; then
+    ok "Tailscale CLI: $ts_bin"
+    local st
+    st="$("$ts_bin" status --json 2>/dev/null || true)"
+    if [[ -n "$st" ]]; then
+      python3 -c '
+import json, sys
+d = json.loads(sys.argv[1])
+s = d.get("Self") or {}
+ips = s.get("TailscaleIPs") or []
+ip4 = next((x for x in ips if "." in x), ips[0] if ips else "")
+dns = (s.get("DNSName") or "").rstrip(".")
+peers = [p for p in (d.get("Peer") or {}).values() if p.get("Online")]
+state = d.get("BackendState", "")
+print(f"       State={state} IP={ip4} MagicDNS={dns} OnlinePeers={len(peers)}")
+' "$st" 2>/dev/null || true
+    else
+      warn "Tailscale daemon is not running or accessible."
+    fi
+  else
+    warn "Tailscale is not installed."
+  fi
+
+  if command -v pd-agent >/dev/null 2>&1; then
+    ok "Host agent: $(command -v pd-agent)"
+    pd-agent --setup-check || true
+  elif [[ -x "$PREFIX/pd-agent" ]]; then
+    ok "Host agent: $PREFIX/pd-agent"
+    "$PREFIX/pd-agent" --setup-check || true
+  else
+    warn "pd-agent not installed."
+  fi
+
+  if [[ "$OS_RAW" == "Darwin" && -d "/Applications/PocketDesk.app" ]]; then
+    ok "Desktop client: /Applications/PocketDesk.app"
+  elif [[ "$OS_RAW" == "Linux" && -x "$HOME/.local/bin/pocketdesk_client" ]]; then
+    ok "Desktop client: $HOME/.local/bin/pocketdesk_client"
+  else
+    warn "PocketDesk desktop client not installed in standard location."
+  fi
+  echo ""
+}
+
+choose_role_interactive
+
+if [[ "$ROLE" == "doctor" ]]; then
+  run_doctor
+  exit 0
+fi
+
+if [[ "$WITH_TAILSCALE" -eq 1 ]]; then
+  install_tailscale
+fi
+
+case "$ROLE" in
+  host|proxy)
+    install_host
+    ;;
+  client)
+    install_desktop_client
+    ;;
+  both)
+    install_host
+    install_desktop_client
+    ;;
+  *)
+    echo "Unknown role: $ROLE (expected host|client|both|proxy|doctor)" >&2
+    exit 1
+    ;;
+esac
+
+if [[ "$GET_ANDROID" -eq 1 || "$GET_IOS" -eq 1 ]]; then
+  download_mobile_packages
+fi
+
+run_doctor
+
+echo "Next steps:"
+if [[ "$ROLE" == "host" || "$ROLE" == "both" ]]; then
+  echo "  • Start hosting + show QR code:  pd-agent --setup-check --serve --print-qr"
+elif [[ "$ROLE" == "proxy" ]]; then
+  echo "  • Show WoL Proxy QR code:        pd-agent --headless-proxy --port 47989 --print-qr"
+fi
+if [[ "$ROLE" == "client" || "$ROLE" == "both" ]]; then
+  if [[ "$OS_RAW" == "Darwin" ]]; then
+    echo "  • Open PocketDesk Client:        open /Applications/PocketDesk.app"
+  else
+    echo "  • Launch PocketDesk Client:      pocketdesk_client"
+  fi
+fi
+
+if [[ "$START_HOST" -eq 1 && ( "$ROLE" == "host" || "$ROLE" == "both" ) ]]; then
+  exec "$PREFIX/pd-agent" --setup-check --serve --print-qr
+fi
