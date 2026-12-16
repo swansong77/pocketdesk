@@ -103,9 +103,8 @@ EOF
   mkdir -p "$APP_DIR" 2>/dev/null || true
   if [[ -w "$APP_DIR" ]]; then
     mkdir -p "$APP_BUNDLE/Contents/MacOS"
-    cp "$PREFIX/pd-agent" "$APP_BIN"
-    chmod 0755 "$APP_BIN"
-    cp "$TMP_PLIST" "$APP_BUNDLE/Contents/Info.plist"
+    install -m 0755 "$PREFIX/pd-agent" "$APP_BIN"
+    install -m 0644 "$TMP_PLIST" "$APP_BUNDLE/Contents/Info.plist"
     codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
   else
     sudo mkdir -p "$APP_BUNDLE/Contents/MacOS"
