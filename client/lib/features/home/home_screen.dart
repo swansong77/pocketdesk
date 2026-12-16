@@ -6,6 +6,7 @@ import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../app/theme.dart';
+import '../../app/widgets.dart';
 import '../../core/config/home_widget_bridge.dart';
 import '../../core/discovery/discovery_service.dart';
 import '../../core/discovery/tailscale_cli_reader.dart';
@@ -461,7 +462,24 @@ class _HomeScreenState extends State<HomeScreen> {
     return Scaffold(
       appBar: AppBar(
         backgroundColor: PocketDeskTheme.bg,
-        title: const Text('PocketDesk'),
+        title: Row(
+          children: [
+            Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF3DD6F5), Color(0xFF1E88E5)],
+                ),
+              ),
+              child: const Icon(Icons.desktop_windows_rounded,
+                  size: 16, color: Color(0xFF041016)),
+            ),
+            const SizedBox(width: 10),
+            const Text('PocketDesk'),
+          ],
+        ),
         actions: [
           if (_hosts.length >= 2)
             IconButton(
@@ -522,136 +540,79 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             )
           : ListView.separated(
-              padding: const EdgeInsets.all(16),
-              itemCount: _hosts.length,
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 92),
+              itemCount: _hosts.length + 1,
               separatorBuilder: (_, __) => const SizedBox(height: 12),
               itemBuilder: (context, index) {
-                final host = _hosts[index];
-                final probe = _probes[host.hostId];
-                final status = probe?.status ?? HostStatus.offline;
-                final path = probe?.path ?? ConnectionPath.unknown;
-                final statusColor = switch (status) {
-                  HostStatus.online => PocketDeskTheme.online,
-                  HostStatus.waking => PocketDeskTheme.warning,
-                  HostStatus.asleep => PocketDeskTheme.warning,
-                  HostStatus.offline => PocketDeskTheme.offline,
-                };
-                final statusLabel = switch (status) {
-                  HostStatus.online => 'Online',
-                  HostStatus.waking => 'Waking…',
-                  HostStatus.asleep => 'Asleep',
-                  HostStatus.offline => 'Offline',
-                };
-                final pathLabel = switch (path) {
-                  ConnectionPath.lan => 'LAN Direct',
-                  ConnectionPath.tailscale => 'Tailscale',
-                  ConnectionPath.unknown => 'Unreachable',
-                };
-
-                return Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                if (index == 0) {
+                  final onlineCount = _hosts
+                      .where((h) => _probes[h.hostId]?.status == HostStatus.online)
+                      .length;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Row(
                       children: [
-                        Row(
-                          children: [
-                            Container(
-                              width: 10,
-                              height: 10,
-                              decoration: BoxDecoration(
-                                color: statusColor,
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    host.name,
-                                    style: const TextStyle(
-                                      fontSize: 17,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  Text(
-                                    statusLabel,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: statusColor,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: Colors.white10,
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: Text(
-                                pathLabel,
-                                style: const TextStyle(fontSize: 12),
-                              ),
-                            ),
-                            PopupMenuButton<String>(
-                              onSelected: (val) async {
-                                if (val == 'settings') {
-                                  await _openHostSettings(host);
-                                } else if (val == 'unpair') {
-                                  await _store.removePairedHost(host.hostId);
-                                  final updated =
-                                      await _store.loadPairedHosts();
-                                  setState(() => _hosts = updated);
-                                }
-                              },
-                              itemBuilder: (_) => const [
-                                PopupMenuItem(
-                                  value: 'settings',
-                                  child: Text('Host & WoL Proxy'),
-                                ),
-                                PopupMenuItem(
-                                  value: 'unpair',
-                                  child: Text('Unpair PC'),
-                                ),
-                              ],
-                            ),
-                          ],
+                        StatusPill(
+                          icon: Icons.circle,
+                          label: '${_hosts.length} Paired · $onlineCount Online',
+                          color: onlineCount > 0
+                              ? PocketDeskTheme.online
+                              : PocketDeskTheme.offline,
                         ),
-                        const SizedBox(height: 14),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: FilledButton.icon(
-                                onPressed: () => _connect(host),
-                                icon: const Icon(Icons.play_arrow_rounded),
-                                label: const Text('Connect'),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            OutlinedButton.icon(
-                              onPressed: status == HostStatus.waking
-                                  ? null
-                                  : () => _wake(host),
-                              icon: status == HostStatus.waking
-                                  ? const SizedBox(
-                                      width: 14,
-                                      height: 14,
-                                      child: CircularProgressIndicator(
-                                          strokeWidth: 2),
-                                    )
-                                  : const Icon(Icons.power_settings_new),
-                              label: Text(
-                                  status == HostStatus.waking ? 'Waking…' : 'Wake'),
-                            ),
-                          ],
+                        const SizedBox(width: 8),
+                        const StatusPill(
+                          icon: Icons.verified_user_outlined,
+                          label: 'E2EE P2P',
+                          color: PocketDeskTheme.accent,
                         ),
                       ],
                     ),
+                  );
+                }
+
+                final host = _hosts[index - 1];
+                final probe = _probes[host.hostId];
+                final status = probe?.status ?? HostStatus.offline;
+                final path = probe?.path ?? ConnectionPath.unknown;
+                final subtitle = path == ConnectionPath.tailscale
+                    ? (host.endpoints.magicDns ??
+                        host.endpoints.tailscaleIp ??
+                        'Tailscale')
+                    : (host.endpoints.lan.firstOrNull ??
+                        host.endpoints.tailscaleIp ??
+                        'LAN');
+
+                return HostDeviceCard(
+                  name: host.name,
+                  subtitle: subtitle,
+                  status: status,
+                  path: path,
+                  hasWolProxy: host.wolProxyHostId != null,
+                  onConnect: () => _connect(host),
+                  onWake: () => _wake(host),
+                  overflowMenu: PopupMenuButton<String>(
+                    icon: const Icon(Icons.more_horiz,
+                        size: 18, color: Colors.white60),
+                    padding: EdgeInsets.zero,
+                    onSelected: (val) async {
+                      if (val == 'settings') {
+                        await _openHostSettings(host);
+                      } else if (val == 'unpair') {
+                        await _store.removePairedHost(host.hostId);
+                        final updated = await _store.loadPairedHosts();
+                        setState(() => _hosts = updated);
+                      }
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        value: 'settings',
+                        child: Text('Host & WoL Proxy'),
+                      ),
+                      PopupMenuItem(
+                        value: 'unpair',
+                        child: Text('Unpair PC'),
+                      ),
+                    ],
                   ),
                 );
               },

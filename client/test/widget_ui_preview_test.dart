@@ -1,10 +1,10 @@
 import 'dart:io';
-import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pocketdesk_client/app/theme.dart';
+import 'package:pocketdesk_client/app/widgets.dart';
 import 'package:pocketdesk_client/core/config/dock_config.dart';
 import 'package:pocketdesk_client/core/config/letterbox_solver.dart';
 import 'package:pocketdesk_client/core/input/trackpad_controller.dart';
@@ -51,41 +51,87 @@ void main() {
         debugShowCheckedModeBanner: false,
         home: Scaffold(
           appBar: AppBar(
-            backgroundColor: PocketDeskTheme.bg,
-            title: const Text('PocketDesk'),
+            title: Row(
+              children: [
+                Container(
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(8),
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF3DD6F5), Color(0xFF1E88E5)],
+                    ),
+                  ),
+                  child: const Icon(Icons.desktop_windows_rounded,
+                      size: 16, color: Color(0xFF041016)),
+                ),
+                const SizedBox(width: 10),
+                const Text('PocketDesk'),
+              ],
+            ),
             actions: const [
               Padding(
-                padding: EdgeInsets.symmetric(horizontal: 10),
-                child: Icon(Icons.view_quilt_outlined),
+                padding: EdgeInsets.symmetric(horizontal: 9),
+                child: Icon(Icons.view_quilt_outlined, size: 21),
               ),
               Padding(
-                padding: EdgeInsets.symmetric(horizontal: 10),
-                child: Icon(Icons.fingerprint, color: PocketDeskTheme.accent),
+                padding: EdgeInsets.symmetric(horizontal: 9),
+                child: Icon(Icons.hub_outlined, size: 21),
+              ),
+              Padding(
+                padding: EdgeInsets.only(left: 9, right: 14),
+                child:
+                    Icon(Icons.fingerprint, color: PocketDeskTheme.accent, size: 22),
               ),
             ],
           ),
           body: ListView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 92),
             children: [
-              _previewPcCard(
+              const Row(
+                children: [
+                  StatusPill(
+                    icon: Icons.circle,
+                    label: '3 Paired · 1 Online',
+                    color: PocketDeskTheme.online,
+                  ),
+                  SizedBox(width: 8),
+                  StatusPill(
+                    icon: Icons.verified_user_outlined,
+                    label: 'E2EE P2P',
+                    color: PocketDeskTheme.accent,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              HostDeviceCard(
                 name: 'Workstation-Win',
-                status: 'Online',
-                statusColor: PocketDeskTheme.online,
-                path: 'LAN Direct',
+                subtitle: '192.168.1.42:47989',
+                status: HostStatus.online,
+                path: ConnectionPath.lan,
+                hasWolProxy: true,
+                onConnect: () {},
+                onWake: () {},
               ),
               const SizedBox(height: 12),
-              _previewPcCard(
+              HostDeviceCard(
                 name: 'Home-Linux-Server',
-                status: 'Waking…',
-                statusColor: PocketDeskTheme.warning,
-                path: 'Tailscale',
+                subtitle: 'home-box.tailnet.ts.net',
+                status: HostStatus.waking,
+                path: ConnectionPath.tailscale,
+                hasWolProxy: true,
+                onConnect: () {},
+                onWake: () {},
               ),
               const SizedBox(height: 12),
-              _previewPcCard(
+              HostDeviceCard(
                 name: 'Mac-Studio',
-                status: 'Offline',
-                statusColor: PocketDeskTheme.offline,
-                path: 'Tailscale',
+                subtitle: '100.73.249.98',
+                status: HostStatus.offline,
+                path: ConnectionPath.tailscale,
+                hasWolProxy: false,
+                onConnect: () {},
+                onWake: () {},
               ),
             ],
           ),
@@ -97,7 +143,8 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
     await expectLater(
       find.byType(MaterialApp),
       matchesGoldenFile('goldens/home_screen.png'),
@@ -115,7 +162,7 @@ void main() {
       viewportSize: const Size(412, 892),
       videoAspectRatio: 16 / 9,
       config: bundle.letterbox,
-      bottomInset: 66,
+      bottomInset: 68,
     );
     final trackpad = TrackpadController(emit: (_) {});
 
@@ -124,7 +171,7 @@ void main() {
         theme: PocketDeskTheme.dark(),
         debugShowCheckedModeBanner: false,
         home: Scaffold(
-          backgroundColor: const Color(0xFF07080B),
+          backgroundColor: PocketDeskTheme.bg,
           body: Stack(
             children: [
               // Simulated 16:9 remote desktop hero at top
@@ -133,18 +180,10 @@ void main() {
                 top: solution.videoRect.top,
                 width: solution.videoRect.width,
                 height: solution.videoRect.height,
-                child: Container(
-                  decoration: const BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [Color(0xFF162238), Color(0xFF0E1420)],
-                    ),
-                  ),
-                  child: const Center(
-                    child: Text(
-                      'Workstation-Win · 2560×1440 · 60fps',
-                      style: TextStyle(color: Colors.white60, fontSize: 13),
-                    ),
-                  ),
+                child: _SimulatedDesktopFrame(
+                  label: 'Workstation-Win · 2560×1440',
+                  sub: 'VS Code — main.rs',
+                  active: true,
                 ),
               ),
               // Smart Letterbox Tool Panels
@@ -160,28 +199,16 @@ void main() {
                   onScrollDelta: (_, __) {},
                   onTapMediaKey: (_) {},
                 ),
-              // Top status + app-aware strip + stats HUD
+              // Top status + app-aware strip + live telemetry pill
               Positioned(
-                top: 8,
+                top: 10,
                 left: 10,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(18),
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: const Color(0xD9151821),
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: const Color(0x22FFFFFF)),
-                      ),
-                      child: const Text(
-                        'Workstation-Win · LAN · Code.exe',
-                        style: TextStyle(fontSize: 11.5),
-                      ),
-                    ),
-                  ),
+                child: SessionHudPill(
+                  hostName: 'Workstation-Win',
+                  pathLabel: 'LAN',
+                  activeApp: 'Code.exe',
+                  statsSummary: '60 fps · 14 ms · H264',
+                  onBack: () {},
                 ),
               ),
               // Movable Dock
@@ -224,7 +251,7 @@ void main() {
         theme: PocketDeskTheme.dark(),
         debugShowCheckedModeBanner: false,
         home: Scaffold(
-          backgroundColor: const Color(0xFF07080B),
+          backgroundColor: PocketDeskTheme.bg,
           body: Padding(
             padding: const EdgeInsets.all(10),
             child: Column(
@@ -268,12 +295,11 @@ void main() {
     addTearDown(tester.view.reset);
 
     final bundle = DockLayoutBundle.defaults();
-    // Use 4:3 classic workstation display or 16:10 vs ultra-wide viewport -> yields right-side pillarbox space.
     final solution = LetterboxLayoutSolver.solve(
       viewportSize: const Size(892, 412),
       videoAspectRatio: 4 / 3,
       config: bundle.letterbox,
-      bottomInset: 58,
+      bottomInset: 60,
     );
     final trackpad = TrackpadController(emit: (_) {});
 
@@ -282,7 +308,7 @@ void main() {
         theme: PocketDeskTheme.dark(),
         debugShowCheckedModeBanner: false,
         home: Scaffold(
-          backgroundColor: const Color(0xFF07080B),
+          backgroundColor: PocketDeskTheme.bg,
           body: Stack(
             children: [
               Positioned(
@@ -290,18 +316,20 @@ void main() {
                 top: solution.videoRect.top,
                 width: solution.videoRect.width,
                 height: solution.videoRect.height,
-                child: Container(
-                  decoration: const BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [Color(0xFF152033), Color(0xFF0D131E)],
-                    ),
-                  ),
-                  child: const Center(
-                    child: Text(
-                      'Workstation-Win · 1920×1440 · Landscape Pillar-Box',
-                      style: TextStyle(color: Colors.white60, fontSize: 13),
-                    ),
-                  ),
+                child: const _SimulatedDesktopFrame(
+                  label: 'Workstation-Win · 1920×1440',
+                  sub: 'Blender 4.3 · Scene',
+                  active: true,
+                ),
+              ),
+              Positioned(
+                top: 10,
+                left: 10,
+                child: SessionHudPill(
+                  hostName: 'Workstation-Win',
+                  pathLabel: 'LAN',
+                  statsSummary: '60 fps · H264',
+                  onBack: () {},
                 ),
               ),
               for (final p in solution.placements)
@@ -319,7 +347,7 @@ void main() {
               MovableDock(
                 profile: bundle.profiles.first,
                 placement: const DockPlacementPref(
-                    edge: DockEdge.bottom, xFraction: 0.2),
+                    edge: DockEdge.bottom, xFraction: 0.16),
                 onPlacementChanged: (_) {},
                 onItemTap: (_) {},
                 onOpenEditor: () {},
@@ -354,27 +382,25 @@ void main() {
         theme: PocketDeskTheme.dark(),
         debugShowCheckedModeBanner: false,
         home: Scaffold(
-          backgroundColor: const Color(0xFF07080B),
+          backgroundColor: PocketDeskTheme.bg,
           body: Padding(
             padding: const EdgeInsets.all(10),
             child: Column(
               children: [
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: const Color(0xD9151821),
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: const Color(0x22FFFFFF)),
-                  ),
-                  child: const Row(
+                const GlassSurface(
+                  radius: 999,
+                  padding: EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                  child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.view_column_outlined,
+                      Icon(Icons.view_column_rounded,
                           size: 15, color: PocketDeskTheme.accent),
-                      SizedBox(width: 6),
-                      Text('Foldable Side-by-Side · 2 Active PCs',
-                          style: TextStyle(fontSize: 12)),
+                      SizedBox(width: 8),
+                      Text(
+                        '2-Side Split · Active: Workstation-Win (60 fps)',
+                        style: TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
                     ],
                   ),
                 ),
@@ -402,72 +428,105 @@ void main() {
   });
 }
 
-Widget _previewPcCard({
-  required String name,
-  required String status,
-  required Color statusColor,
-  required String path,
-}) {
-  return Card(
-    child: Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+class _SimulatedDesktopFrame extends StatelessWidget {
+  final String label;
+  final String sub;
+  final bool active;
+
+  const _SimulatedDesktopFrame({
+    required this.label,
+    required this.sub,
+    required this.active,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: active
+              ? const [Color(0xFF132238), Color(0xFF0A111E)]
+              : const [Color(0xFF101520), Color(0xFF090C12)],
+        ),
+      ),
+      child: Stack(
         children: [
-          Row(
-            children: [
-              Container(
-                width: 10,
-                height: 10,
-                decoration:
-                    BoxDecoration(color: statusColor, shape: BoxShape.circle),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(name,
-                        style: const TextStyle(
-                            fontSize: 17, fontWeight: FontWeight.w600)),
-                    Text(status,
-                        style: TextStyle(fontSize: 12, color: statusColor)),
-                  ],
+          // Subtle simulated window card inside remote desktop
+          Center(
+            child: Container(
+              width: 240,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: active ? 0.34 : 0.2),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: active ? 0.12 : 0.06),
                 ),
               ),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.white10,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(path, style: const TextStyle(fontSize: 12)),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                          width: 7,
+                          height: 7,
+                          decoration: const BoxDecoration(
+                              color: Color(0xFFFF5F56), shape: BoxShape.circle)),
+                      const SizedBox(width: 5),
+                      Container(
+                          width: 7,
+                          height: 7,
+                          decoration: const BoxDecoration(
+                              color: Color(0xFFFFBD2E), shape: BoxShape.circle)),
+                      const SizedBox(width: 5),
+                      Container(
+                          width: 7,
+                          height: 7,
+                          decoration: const BoxDecoration(
+                              color: Color(0xFF27C93F), shape: BoxShape.circle)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          sub,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 10.5, color: Colors.white60),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                      height: 6,
+                      width: 170,
+                      decoration: BoxDecoration(
+                          color: Colors.white12,
+                          borderRadius: BorderRadius.circular(3))),
+                  const SizedBox(height: 6),
+                  Container(
+                      height: 6,
+                      width: 120,
+                      decoration: BoxDecoration(
+                          color: PocketDeskTheme.accent.withValues(alpha: 0.35),
+                          borderRadius: BorderRadius.circular(3))),
+                  const SizedBox(height: 8),
+                  Text(
+                    label,
+                    style:
+                        const TextStyle(fontSize: 10.5, color: Colors.white54),
+                  ),
+                ],
               ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: () {},
-                  icon: const Icon(Icons.play_arrow_rounded),
-                  label: const Text('Connect'),
-                ),
-              ),
-              const SizedBox(width: 10),
-              OutlinedButton.icon(
-                onPressed: () {},
-                icon: const Icon(Icons.power_settings_new),
-                label: const Text('Wake'),
-              ),
-            ],
+            ),
           ),
         ],
       ),
-    ),
-  );
+    );
+  }
 }
 
 SplitPaneTarget _mockPane(String id, String name, ConnectionPath path) {
@@ -487,40 +546,85 @@ SplitPaneTarget _mockPane(String id, String name, ConnectionPath path) {
 }
 
 Widget _splitPaneMock(SplitPaneTarget pane, bool focused) {
+  final isLan = pane.path == ConnectionPath.lan;
   return Container(
     decoration: BoxDecoration(
-      color: const Color(0xFF0E131D),
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(16),
       border: Border.all(
-        color: focused ? PocketDeskTheme.accent : const Color(0x26FFFFFF),
+        color: focused ? PocketDeskTheme.accent : PocketDeskTheme.border,
         width: focused ? 2.0 : 1.0,
       ),
+      boxShadow: focused
+          ? [
+              BoxShadow(
+                color: PocketDeskTheme.accent.withValues(alpha: 0.14),
+                blurRadius: 16,
+              ),
+            ]
+          : null,
     ),
+    clipBehavior: Clip.antiAlias,
     child: Stack(
       children: [
-        Center(
-          child: Text(
-            '${pane.host.name}\n${focused ? "Active Focus · 60fps" : "Background · 12fps"}',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: focused ? Colors.white : Colors.white54,
-              fontSize: 14,
-            ),
+        Positioned.fill(
+          child: _SimulatedDesktopFrame(
+            label: focused ? 'Interactive Focus · 60 fps' : 'Throttled · 12 fps',
+            sub: '${pane.host.name} Desktop',
+            active: focused,
           ),
         ),
         Positioned(
           top: 8,
           left: 8,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              color: const Color(0xBF141821),
-              borderRadius: BorderRadius.circular(12),
+          child: GlassSurface(
+            radius: 999,
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: focused
+                        ? PocketDeskTheme.online
+                        : PocketDeskTheme.offline,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  '${pane.host.name} · ${isLan ? "LAN" : "Tailscale"}',
+                  style: const TextStyle(
+                      fontSize: 11, fontWeight: FontWeight.w600),
+                ),
+              ],
             ),
-            child: Text(
-              '${pane.host.name} · ${pane.path == ConnectionPath.lan ? "LAN" : "Tailscale"}',
-              style: const TextStyle(fontSize: 11),
+          ),
+        ),
+        Positioned(
+          top: 8,
+          right: 8,
+          child: GlassSurface(
+            radius: 999,
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.swap_horiz_rounded, size: 13, color: Colors.white70),
+                SizedBox(width: 6),
+                Icon(Icons.open_in_full_rounded,
+                    size: 12, color: Colors.white70),
+              ],
             ),
+          ),
+        ),
+        Positioned(
+          bottom: 8,
+          right: 8,
+          child: StatusPill(
+            label: focused ? '60 fps · H264' : '12 fps',
+            color: focused ? PocketDeskTheme.accent : PocketDeskTheme.offline,
           ),
         ),
       ],

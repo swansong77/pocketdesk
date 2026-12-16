@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
+import '../../app/widgets.dart';
 import '../../core/config/dock_config.dart';
 
 Widget buildDockItemGlyph(
@@ -271,19 +271,23 @@ class _DockGlass extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(radius),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-        child: Container(
-          padding: padding,
-          decoration: BoxDecoration(
-            color: const Color(0xD9151821),
-            borderRadius: BorderRadius.circular(radius),
-            border: Border.all(color: const Color(0x22FFFFFF)),
-          ),
-          child: child,
-        ),
+    return GlassSurface(
+      radius: radius,
+      padding: padding,
+      borderColor: const Color(0x2EFFFFFF),
+      gradientColors: const [Color(0xEB181D2B), Color(0xEA0F131D)],
+      child: ShaderMask(
+        shaderCallback: (bounds) => const LinearGradient(
+          colors: [
+            Colors.transparent,
+            Colors.white,
+            Colors.white,
+            Colors.transparent,
+          ],
+          stops: [0.0, 0.03, 0.96, 1.0],
+        ).createShader(bounds),
+        blendMode: BlendMode.dstIn,
+        child: child,
       ),
     );
   }
