@@ -12,8 +12,8 @@ typedef InputEmitter = void Function(Map<String, dynamic> event);
 /// - 2-finger drag -> smooth vertical/horizontal scroll
 class TrackpadController {
   final InputEmitter emit;
-  final double sensitivity;
-  final double scrollScale;
+  double sensitivity;
+  double scrollScale;
 
   final Map<int, Offset> _activePointers = {};
   final Map<int, Offset> _startPositions = {};

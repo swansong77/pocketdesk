@@ -2,20 +2,23 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../app/theme.dart';
 import '../../app/widgets.dart';
+import '../../core/config/app_settings.dart';
 import '../../core/config/home_widget_bridge.dart';
 import '../../core/discovery/discovery_service.dart';
 import '../../core/discovery/tailscale_cli_reader.dart';
+import '../../core/input/haptics.dart';
 import '../../core/protocol/identity_store.dart';
 import '../../core/protocol/models.dart';
 import '../pairing/qr_pair_screen.dart';
 import '../session/multi_session_screen.dart';
 import '../session/session_screen.dart';
 import '../session/split_screen_coordinator.dart';
+import '../settings/app_settings_sheet.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -28,12 +31,13 @@ class _HomeScreenState extends State<HomeScreen> {
   final IdentityStore _store = IdentityStore();
   final DiscoveryService _discovery = DiscoveryService();
   final LocalAuthentication _localAuth = LocalAuthentication();
+  final AppSettingsStore _settingsStore = AppSettingsStore();
 
   ClientIdentity? _identity;
   List<PairedHost> _hosts = [];
   final Map<String, HostProbeResult> _probes = {};
   final Set<String> _wakingIds = {};
-  bool _requireBiometrics = false;
+  AppSettings _settings = const AppSettings();
   Timer? _pollTimer;
 
   @override
@@ -43,8 +47,8 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _init() async {
-    final prefs = await SharedPreferences.getInstance();
-    _requireBiometrics = prefs.getBool('require_biometrics') ?? false;
+    _settings = await _settingsStore.load();
+    PocketDeskHaptics.enabled = _settings.hapticsEnabled;
 
     final identity = await _store.loadOrCreateIdentity(
       Platform.localHostname.isNotEmpty
@@ -96,11 +100,15 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _connect(PairedHost host, {HostProbeResult? knownProbe}) async {
+  Future<void> _connect(
+    PairedHost host, {
+    HostProbeResult? knownProbe,
+    ConnectionPath? forcePath,
+  }) async {
     final identity = _identity;
     if (identity == null) return;
 
-    if (_requireBiometrics) {
+    if (_settings.requireBiometricsOnOpen) {
       final canCheck = await _localAuth.canCheckBiometrics;
       if (canCheck) {
         final ok = await _localAuth.authenticate(
@@ -110,12 +118,28 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     }
 
-    final probe =
-        knownProbe ?? _probes[host.hostId] ?? await _discovery.probeHost(host);
-    final ep = probe.activeEndpoint ??
-        (host.endpoints.lan.isNotEmpty
-            ? host.endpoints.lan.first
-            : '${host.endpoints.tailscaleIp ?? host.endpoints.magicDns}:${host.signalingPort}');
+    late final ConnectionPath chosenPath;
+    late final String ep;
+    if (forcePath == ConnectionPath.lan && host.endpoints.lan.isNotEmpty) {
+      chosenPath = ConnectionPath.lan;
+      ep = host.endpoints.lan.first;
+    } else if (forcePath == ConnectionPath.tailscale &&
+        (host.endpoints.tailscaleIp != null ||
+            host.endpoints.magicDns != null)) {
+      chosenPath = ConnectionPath.tailscale;
+      ep =
+          '${host.endpoints.tailscaleIp ?? host.endpoints.magicDns}:${host.signalingPort}';
+    } else {
+      final probe =
+          knownProbe ?? _probes[host.hostId] ?? await _discovery.probeHost(host);
+      chosenPath = probe.path == ConnectionPath.unknown
+          ? ConnectionPath.lan
+          : probe.path;
+      ep = probe.activeEndpoint ??
+          (host.endpoints.lan.isNotEmpty
+              ? host.endpoints.lan.first
+              : '${host.endpoints.tailscaleIp ?? host.endpoints.magicDns}:${host.signalingPort}');
+    }
 
     final idx = ep.lastIndexOf(':');
     final epHost = idx > 0 ? ep.substring(0, idx) : ep;
@@ -131,12 +155,171 @@ class _HomeScreenState extends State<HomeScreen> {
           identity: identity,
           endpointHost: epHost,
           endpointPort: epPort,
-          path: probe.path == ConnectionPath.unknown
-              ? ConnectionPath.lan
-              : probe.path,
+          path: chosenPath,
+          initialSettings: _settings,
         ),
       ),
     );
+  }
+
+  Future<void> _openAppSettings() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => AppSettingsSheet(
+        initialSettings: _settings,
+        clientIdentity: _identity,
+        onChanged: (next) async {
+          setState(() => _settings = next);
+          PocketDeskHaptics.enabled = next.hapticsEnabled;
+          await _settingsStore.save(next);
+        },
+      ),
+    );
+  }
+
+  Future<void> _renameHost(PairedHost host) async {
+    final ctrl = TextEditingController(text: host.name);
+    final updatedName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Rename PC'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Display Name',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (updatedName == null || updatedName.isEmpty) return;
+
+    final renamed = PairedHost(
+      hostId: host.hostId,
+      name: updatedName,
+      ed25519PubB64: host.ed25519PubB64,
+      endpoints: host.endpoints,
+      macAddrs: host.macAddrs,
+      signalingPort: host.signalingPort,
+      wolProxyHostId: host.wolProxyHostId,
+      broadcastIp: host.broadcastIp,
+    );
+    await _store.savePairedHost(renamed);
+    final hosts = await _store.loadPairedHosts();
+    if (mounted) setState(() => _hosts = hosts);
+  }
+
+  Future<void> _showHostDetails(PairedHost host) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(host.name),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _detailRow('Host ID', host.hostId),
+              _detailRow('Ed25519 Key', host.ed25519PubB64),
+              _detailRow(
+                'LAN Endpoints',
+                host.endpoints.lan.isEmpty
+                    ? 'None'
+                    : host.endpoints.lan.join(', '),
+              ),
+              _detailRow(
+                'Tailscale IP',
+                host.endpoints.tailscaleIp ?? 'Not configured',
+              ),
+              _detailRow(
+                'MagicDNS',
+                host.endpoints.magicDns ?? 'Not configured',
+              ),
+              _detailRow(
+                'MAC Addresses',
+                host.macAddrs.isEmpty ? 'None' : host.macAddrs.join(', '),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: host.ed25519PubB64));
+              Navigator.pop(ctx);
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Copied host Ed25519 key')),
+              );
+            },
+            child: const Text('Copy Key'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _detailRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label,
+              style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: PocketDeskTheme.accent)),
+          const SizedBox(height: 2),
+          SelectableText(value,
+              style: const TextStyle(fontSize: 12, color: Colors.white70)),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _confirmUnpair(PairedHost host) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Unpair ${host.name}?'),
+        content: const Text(
+          'This removes the pinned Ed25519 host key and any saved unlock credential from this device. You can re-pair anytime by scanning its QR code.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: PocketDeskTheme.danger),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Unpair'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await _store.removePairedHost(host.hostId);
+    final updated = await _store.loadPairedHosts();
+    if (mounted) setState(() => _hosts = updated);
   }
 
   Future<void> _openSplitScreenPicker() async {
@@ -494,49 +677,67 @@ class _HomeScreenState extends State<HomeScreen> {
               onPressed: _showTailscalePeersSheet,
             ),
           IconButton(
-            tooltip: 'Require Biometrics',
-            icon: Icon(
-              _requireBiometrics ? Icons.fingerprint : Icons.lock_open,
-              color: _requireBiometrics ? PocketDeskTheme.accent : null,
-            ),
-            onPressed: () async {
-              final next = !_requireBiometrics;
-              final prefs = await SharedPreferences.getInstance();
-              await prefs.setBool('require_biometrics', next);
-              setState(() => _requireBiometrics = next);
-            },
-          ),
-          IconButton(
-            tooltip: 'Refresh',
+            tooltip: 'Refresh Status',
             icon: const Icon(Icons.refresh),
             onPressed: _refreshAllHosts,
+          ),
+          IconButton(
+            tooltip: 'Preferences & Setup',
+            icon: const Icon(Icons.tune_rounded),
+            onPressed: _openAppSettings,
           ),
         ],
       ),
       body: _hosts.isEmpty
           ? Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.desktop_windows_outlined,
-                      size: 56, color: Colors.white38),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'No paired PCs yet',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Scan the QR code shown by pd-agent on your PC.',
-                    style: TextStyle(color: Colors.white60),
-                  ),
-                  const SizedBox(height: 20),
-                  FilledButton.icon(
-                    onPressed: _openPairing,
-                    icon: const Icon(Icons.qr_code_scanner),
-                    label: const Text('Pair a PC'),
-                  ),
-                ],
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.desktop_windows_outlined,
+                        size: 54, color: PocketDeskTheme.accent),
+                    const SizedBox(height: 14),
+                    const Text(
+                      'No paired PCs yet',
+                      style:
+                          TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Connect directly over your home LAN or Tailscale with zero third-party servers.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white60, fontSize: 13),
+                    ),
+                    const SizedBox(height: 18),
+                    GlassSurface(
+                      radius: 16,
+                      padding: const EdgeInsets.all(14),
+                      child: const Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('1. Run pd-agent --serve --print-qr on your PC',
+                              style: TextStyle(
+                                  fontSize: 12.5, color: Colors.white70)),
+                          SizedBox(height: 6),
+                          Text('2. Tap Pair PC below to scan or paste JSON',
+                              style: TextStyle(
+                                  fontSize: 12.5, color: Colors.white70)),
+                          SizedBox(height: 6),
+                          Text('3. Optional: Sign into Tailscale for remote access',
+                              style: TextStyle(
+                                  fontSize: 12.5, color: Colors.white70)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    FilledButton.icon(
+                      onPressed: _openPairing,
+                      icon: const Icon(Icons.qr_code_scanner),
+                      label: const Text('Pair a PC'),
+                    ),
+                  ],
+                ),
               ),
             )
           : ListView.separated(
@@ -595,22 +796,101 @@ class _HomeScreenState extends State<HomeScreen> {
                         size: 18, color: Colors.white60),
                     padding: EdgeInsets.zero,
                     onSelected: (val) async {
-                      if (val == 'settings') {
-                        await _openHostSettings(host);
-                      } else if (val == 'unpair') {
-                        await _store.removePairedHost(host.hostId);
-                        final updated = await _store.loadPairedHosts();
-                        setState(() => _hosts = updated);
+                      switch (val) {
+                        case 'connect_lan':
+                          await _connect(host, forcePath: ConnectionPath.lan);
+                          break;
+                        case 'connect_ts':
+                          await _connect(host,
+                              forcePath: ConnectionPath.tailscale);
+                          break;
+                        case 'wake':
+                          await _wake(host);
+                          break;
+                        case 'rename':
+                          await _renameHost(host);
+                          break;
+                        case 'details':
+                          await _showHostDetails(host);
+                          break;
+                        case 'settings':
+                          await _openHostSettings(host);
+                          break;
+                        case 'unpair':
+                          await _confirmUnpair(host);
+                          break;
                       }
                     },
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(
-                        value: 'settings',
-                        child: Text('Host & WoL Proxy'),
+                    itemBuilder: (_) => [
+                      if (host.endpoints.lan.isNotEmpty)
+                        const PopupMenuItem(
+                          value: 'connect_lan',
+                          child: ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(Icons.lan_outlined, size: 18),
+                            title: Text('Connect via LAN'),
+                          ),
+                        ),
+                      if (host.endpoints.tailscaleIp != null ||
+                          host.endpoints.magicDns != null)
+                        const PopupMenuItem(
+                          value: 'connect_ts',
+                          child: ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(Icons.hub_outlined, size: 18),
+                            title: Text('Connect via Tailscale'),
+                          ),
+                        ),
+                      const PopupMenuItem(
+                        value: 'wake',
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.power_settings_new, size: 18),
+                          title: Text('Wake PC'),
+                        ),
                       ),
-                      PopupMenuItem(
+                      const PopupMenuDivider(),
+                      const PopupMenuItem(
+                        value: 'settings',
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.tune_rounded, size: 18),
+                          title: Text('WoL Proxy & Biometrics'),
+                        ),
+                      ),
+                      const PopupMenuItem(
+                        value: 'rename',
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.edit_outlined, size: 18),
+                          title: Text('Rename PC'),
+                        ),
+                      ),
+                      const PopupMenuItem(
+                        value: 'details',
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.info_outline, size: 18),
+                          title: Text('Device Identity & Keys'),
+                        ),
+                      ),
+                      const PopupMenuDivider(),
+                      const PopupMenuItem(
                         value: 'unpair',
-                        child: Text('Unpair PC'),
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.link_off,
+                              size: 18, color: PocketDeskTheme.danger),
+                          title: Text('Unpair PC',
+                              style: TextStyle(color: PocketDeskTheme.danger)),
+                        ),
                       ),
                     ],
                   ),

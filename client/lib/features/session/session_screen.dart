@@ -11,6 +11,8 @@ import 'package:pasteboard/pasteboard.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import '../../app/theme.dart';
+import '../../app/widgets.dart';
+import '../../core/config/app_settings.dart';
 import '../../core/config/dock_config.dart';
 import '../../core/config/letterbox_solver.dart';
 import '../../core/input/haptics.dart';
@@ -33,6 +35,7 @@ class SessionScreen extends StatefulWidget {
   final String endpointHost;
   final int endpointPort;
   final ConnectionPath path;
+  final AppSettings initialSettings;
 
   const SessionScreen({
     super.key,
@@ -41,6 +44,7 @@ class SessionScreen extends StatefulWidget {
     required this.endpointHost,
     required this.endpointPort,
     required this.path,
+    this.initialSettings = const AppSettings(),
   });
 
   @override
@@ -61,10 +65,12 @@ class _SessionScreenState extends State<SessionScreen> {
   String? _pinnedProfileId;
 
   PointerInputMode _inputMode = PointerInputMode.trackpad;
+  StreamQualityPreset _qualityPreset = StreamQualityPreset.auto;
   bool _showKeyboardBar = false;
   bool _showFloatingOverlay = false;
   bool _showStatsOverlay = false;
   bool _audioMuted = false;
+  bool _appliedInitialPrefs = false;
   bool _dictating = false;
   List<MonitorInfo> _monitors = const [];
   List<Map<String, dynamic>> _appCommands = const [];
@@ -85,18 +91,27 @@ class _SessionScreenState extends State<SessionScreen> {
   @override
   void initState() {
     super.initState();
+    _inputMode = widget.initialSettings.defaultInputMode;
+    _audioMuted = widget.initialSettings.startAudioMuted;
+    _qualityPreset = widget.initialSettings.qualityPreset;
+    PocketDeskHaptics.enabled = widget.initialSettings.hapticsEnabled;
+
     _session = PocketDeskSession(
       host: widget.host,
       connectionPath: widget.path,
     );
-    _trackpad = TrackpadController(emit: (evt) {
-      if (evt['type'] == 'mouse_button' && evt['down'] == true) {
-        PocketDeskHaptics.click();
-      } else if (evt['type'] == 'scroll') {
-        PocketDeskHaptics.scrollTick();
-      }
-      _session.sendInput(evt);
-    });
+    _trackpad = TrackpadController(
+      sensitivity: widget.initialSettings.trackpadSensitivity,
+      scrollScale: 0.06 * widget.initialSettings.scrollSensitivity,
+      emit: (evt) {
+        if (evt['type'] == 'mouse_button' && evt['down'] == true) {
+          PocketDeskHaptics.click();
+        } else if (evt['type'] == 'scroll') {
+          PocketDeskHaptics.scrollTick();
+        }
+        _session.sendInput(evt);
+      },
+    );
 
     _dockRepo.load().then((loaded) {
       if (mounted) setState(() => _dockBundle = loaded);
@@ -110,7 +125,17 @@ class _SessionScreenState extends State<SessionScreen> {
       if (mounted) setState(() => _statusText = s);
     });
     _session.monitorsStream.listen((list) {
-      if (mounted) setState(() => _monitors = list);
+      if (!mounted) return;
+      setState(() => _monitors = list);
+      if (!_appliedInitialPrefs) {
+        _appliedInitialPrefs = true;
+        if (_audioMuted) {
+          _session.setAudioMute(true);
+        }
+        if (_qualityPreset != StreamQualityPreset.auto) {
+          _applyQualityPreset(_qualityPreset);
+        }
+      }
     });
     _session.activeMonitorStream.listen((id) {
       if (mounted) setState(() => _activeMonitorId = id);
@@ -375,6 +400,427 @@ class _SessionScreenState extends State<SessionScreen> {
     Future.delayed(const Duration(seconds: 3), () {
       if (mounted) setState(() => _transferBanner = null);
     });
+  }
+
+  void _applyQualityPreset(StreamQualityPreset preset) {
+    setState(() => _qualityPreset = preset);
+    _session.sendControl({
+      'type': 'set_stream_quality',
+      'target_fps': preset.targetFps,
+      'max_bitrate_kbps': preset.maxBitrateKbps,
+      'max_width': null,
+    });
+  }
+
+  void _selectMonitor(String monitorId) {
+    _session.sendControl({
+      'type': 'select_monitor',
+      'monitor_id': monitorId,
+    });
+    setState(() => _activeMonitorId = monitorId);
+  }
+
+  void _releaseAllModifiers() {
+    for (final evt in _modifiers.resetAll()) {
+      _session.sendInput(evt);
+    }
+    setState(() {});
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('All modifier keys released')),
+      );
+    }
+  }
+
+  Future<void> _openSessionMenuSheet(DockProfile activeProfile) async {
+    final pathBadge =
+        widget.path == ConnectionPath.tailscale ? 'Tailscale' : 'LAN';
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: PocketDeskTheme.bgElevated,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          void refreshBoth(VoidCallback fn) {
+            setState(fn);
+            setSheetState(() {});
+          }
+
+          return DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.72,
+            minChildSize: 0.45,
+            maxChildSize: 0.92,
+            builder: (_, scrollCtrl) => ListView(
+              controller: scrollCtrl,
+              padding: const EdgeInsets.fromLTRB(18, 10, 18, 28),
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(
+                      color: Colors.white24,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.host.name,
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '$pathBadge · ${widget.endpointHost}:${widget.endpointPort}'
+                            '${_focusedExecutable != null ? " · $_focusedExecutable" : ""}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Colors.white60,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    StatusPill(
+                      label: _statusText,
+                      color: _statusText == 'Connected'
+                          ? PocketDeskTheme.online
+                          : PocketDeskTheme.warning,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                GlassSurface(
+                  radius: 14,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    children: [
+                      _StatMetric(
+                        label: 'FPS',
+                        value: '${_latestStats?['fps'] ?? "--"}',
+                      ),
+                      _StatMetric(
+                        label: 'Bitrate',
+                        value: _latestStats?['bitrate_kbps'] != null
+                            ? '${_latestStats!['bitrate_kbps']} kbps'
+                            : '--',
+                      ),
+                      _StatMetric(
+                        label: 'Encode',
+                        value: _latestStats?['encode_ms'] != null
+                            ? '${_latestStats!['encode_ms']} ms'
+                            : '--',
+                      ),
+                      _StatMetric(
+                        label: 'Codec',
+                        value: '${_latestStats?['codec'] ?? "H264"}',
+                      ),
+                    ],
+                  ),
+                ),
+                if (_monitors.isNotEmpty) ...[
+                  const SizedBox(height: 18),
+                  const Text(
+                    'DISPLAY',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.0,
+                      color: Colors.white54,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final m in _monitors)
+                        ChoiceChip(
+                          avatar: Icon(
+                            Icons.monitor_rounded,
+                            size: 16,
+                            color: m.id == _activeMonitorId
+                                ? Colors.black
+                                : PocketDeskTheme.accent,
+                          ),
+                          label: Text(
+                            '${m.name} (${m.width}×${m.height})',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          selected: m.id == _activeMonitorId,
+                          onSelected: (_) {
+                            _selectMonitor(m.id);
+                            setSheetState(() {});
+                          },
+                        ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 18),
+                const Text(
+                  'STREAM QUALITY',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.0,
+                    color: Colors.white54,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final preset in StreamQualityPreset.values)
+                      ChoiceChip(
+                        label: Text(
+                          preset.label,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        selected: _qualityPreset == preset,
+                        onSelected: (_) {
+                          _applyQualityPreset(preset);
+                          setSheetState(() {});
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                const Text(
+                  'INPUT & OVERLAYS',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.0,
+                    color: Colors.white54,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SegmentedButton<PointerInputMode>(
+                  segments: const [
+                    ButtonSegment(
+                      value: PointerInputMode.trackpad,
+                      icon: Icon(Icons.mouse_outlined, size: 17),
+                      label: Text('Trackpad'),
+                    ),
+                    ButtonSegment(
+                      value: PointerInputMode.touch,
+                      icon: Icon(Icons.touch_app_outlined, size: 17),
+                      label: Text('Direct Touch'),
+                    ),
+                  ],
+                  selected: {_inputMode},
+                  onSelectionChanged: (sel) {
+                    PocketDeskHaptics.modeChange();
+                    refreshBoth(() => _inputMode = sel.first);
+                  },
+                ),
+                const SizedBox(height: 6),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: Icon(
+                    _audioMuted ? Icons.volume_off : Icons.volume_up,
+                    color: _audioMuted ? Colors.amberAccent : Colors.white70,
+                  ),
+                  title: const Text('Mute PC Audio'),
+                  value: _audioMuted,
+                  onChanged: (v) {
+                    refreshBoth(() => _audioMuted = v);
+                    _session.setAudioMute(v);
+                  },
+                ),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: const Icon(Icons.speed_rounded, color: Colors.white70),
+                  title: const Text('Session Performance HUD'),
+                  value: _showStatsOverlay,
+                  onChanged: (v) => refreshBoth(() => _showStatsOverlay = v),
+                ),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: const Icon(Icons.widgets_outlined, color: Colors.white70),
+                  title: const Text('Floating Tool Overlay'),
+                  value: _showFloatingOverlay,
+                  onChanged: (v) => refreshBoth(() => _showFloatingOverlay = v),
+                ),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: const Icon(Icons.keyboard_outlined, color: Colors.white70),
+                  title: const Text('Soft Keyboard & Modifier Bar'),
+                  value: _showKeyboardBar,
+                  onChanged: (v) => refreshBoth(() => _showKeyboardBar = v),
+                ),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: const Icon(Icons.vibration_rounded, color: Colors.white70),
+                  title: const Text('Haptic Feedback'),
+                  value: PocketDeskHaptics.enabled,
+                  onChanged: (v) {
+                    refreshBoth(() => PocketDeskHaptics.enabled = v);
+                  },
+                ),
+                const Divider(height: 20),
+                const Text(
+                  'QUICK ACTIONS',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.0,
+                    color: Colors.white54,
+                  ),
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.fit_screen_rounded),
+                  title: const Text('Fit Screen (Reset Zoom & Pan)'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _resetZoomFit();
+                  },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.keyboard_hide_rounded),
+                  title: const Text('Release All Stuck Modifier Keys'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _releaseAllModifiers();
+                  },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.upload_rounded),
+                  title: const Text('Push Phone Clipboard to PC'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _pushLocalClipboard();
+                  },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.download_rounded),
+                  title: const Text('Pull PC Clipboard to Phone'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _session.pullClipboard();
+                  },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    _dictating ? Icons.mic : Icons.mic_none,
+                    color: _dictating ? Colors.redAccent : null,
+                  ),
+                  title: Text(_dictating
+                      ? 'Stop Voice Dictation'
+                      : 'Voice Dictation to PC'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _toggleDictation();
+                  },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.fingerprint_rounded),
+                  title: const Text('Biometric Unlock PC'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _triggerBiometricUnlock();
+                  },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.tune_rounded),
+                  title: const Text('Customize Dock & App Profiles'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _openDockEditor(activeProfile);
+                  },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.view_quilt_rounded),
+                  title: const Text('Split-Screen Multi-PC Mode'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _openSplitScreen();
+                  },
+                ),
+                const Divider(height: 20),
+                const Text(
+                  'REMOTE POWER',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.0,
+                    color: Colors.white54,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final act in PowerAction.values)
+                      ActionChip(
+                        avatar: Icon(
+                          act == PowerAction.lock
+                              ? Icons.lock_outline
+                              : act == PowerAction.sleep
+                                  ? Icons.bedtime_outlined
+                                  : act == PowerAction.restart
+                                      ? Icons.restart_alt
+                                      : Icons.power_settings_new,
+                          size: 16,
+                          color: act == PowerAction.shutdown
+                              ? PocketDeskTheme.danger
+                              : Colors.white70,
+                        ),
+                        label: Text(act.displayLabel),
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _confirmPowerAction(act);
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: PocketDeskTheme.danger,
+                    side: BorderSide(
+                      color: PocketDeskTheme.danger.withValues(alpha: 0.5),
+                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  icon: const Icon(Icons.call_end_rounded),
+                  label: const Text('Disconnect Session'),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    if (mounted) Navigator.of(context).pop();
+                  },
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
   }
 
   void _openDockEditor(DockProfile activeProfile) {
@@ -698,7 +1144,7 @@ class _SessionScreenState extends State<SessionScreen> {
                         onTapMediaKey: _sendTapKey,
                       ),
 
-                  // Compact floating status chip
+                  // Compact floating status chip & commercial session controls
                   Positioned(
                     top: dockOnTop ? 74 : 8,
                     left: 10,
@@ -709,26 +1155,32 @@ class _SessionScreenState extends State<SessionScreen> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          InkWell(
-                            borderRadius: BorderRadius.circular(14),
-                            onTap: () => Navigator.of(context).pop(),
-                            child: const Padding(
-                              padding: EdgeInsets.all(4),
-                              child: Icon(Icons.chevron_left, size: 18),
+                          Tooltip(
+                            message: 'Disconnect',
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: () => Navigator.of(context).pop(),
+                              child: const Padding(
+                                padding: EdgeInsets.all(4),
+                                child: Icon(Icons.chevron_left, size: 18),
+                              ),
                             ),
                           ),
                           const SizedBox(width: 4),
                           Container(
                             width: 7,
                             height: 7,
-                            decoration: const BoxDecoration(
-                              color: PocketDeskTheme.online,
+                            decoration: BoxDecoration(
+                              color: _statusText == 'Connected'
+                                  ? PocketDeskTheme.online
+                                  : PocketDeskTheme.warning,
                               shape: BoxShape.circle,
                             ),
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            '${widget.host.name} · $pathBadge · $_statusText'
+                            '${widget.host.name} · $pathBadge'
+                            '${_statusText == 'Connected' ? '' : ' · $_statusText'}'
                             '${_focusedExecutable != null ? " · $_focusedExecutable" : ""}',
                             style: const TextStyle(
                               fontSize: 11.5,
@@ -736,77 +1188,93 @@ class _SessionScreenState extends State<SessionScreen> {
                               color: Colors.white70,
                             ),
                           ),
-                          const SizedBox(width: 6),
-                          InkWell(
-                            onTap: () => setState(() =>
-                                _showStatsOverlay = !_showStatsOverlay),
-                            child: Padding(
-                              padding: const EdgeInsets.all(2),
-                              child: Icon(
-                                Icons.speed,
-                                size: 15,
-                                color: _showStatsOverlay
-                                    ? PocketDeskTheme.accent
-                                    : Colors.white70,
+                          if (_monitors.length > 1) ...[
+                            const SizedBox(width: 6),
+                            PopupMenuButton<String>(
+                              tooltip: 'Select Display',
+                              color: PocketDeskTheme.bgElevated,
+                              onSelected: _selectMonitor,
+                              itemBuilder: (_) => [
+                                for (final m in _monitors)
+                                  PopupMenuItem(
+                                    value: m.id,
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          m.id == _activeMonitorId
+                                              ? Icons.check_circle
+                                              : Icons.monitor_outlined,
+                                          size: 16,
+                                          color: m.id == _activeMonitorId
+                                              ? PocketDeskTheme.accent
+                                              : Colors.white60,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Text('${m.name} (${m.width}×${m.height})'),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                              child: const Padding(
+                                padding: EdgeInsets.all(3),
+                                child: Icon(Icons.monitor_outlined,
+                                    size: 16, color: Colors.white70),
                               ),
                             ),
-                          ),
+                          ],
                           const SizedBox(width: 4),
-                          InkWell(
-                            onTap: () {
-                              final next = !_audioMuted;
-                              setState(() => _audioMuted = next);
-                              _session.setAudioMute(next);
-                            },
-                            child: Padding(
-                              padding: const EdgeInsets.all(2),
-                              child: Icon(
-                                _audioMuted
-                                    ? Icons.volume_off
-                                    : Icons.volume_up,
-                                size: 15,
-                                color: _audioMuted
-                                    ? Colors.amberAccent
-                                    : Colors.white70,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          InkWell(
-                            onTap: _toggleDictation,
-                            child: Padding(
-                              padding: const EdgeInsets.all(2),
-                              child: Icon(
-                                _dictating ? Icons.mic : Icons.mic_none,
-                                size: 15,
-                                color: _dictating
-                                    ? Colors.redAccent
-                                    : Colors.white70,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          InkWell(
-                            onTap: _triggerBiometricUnlock,
-                            child: const Padding(
-                              padding: EdgeInsets.all(2),
-                              child: Icon(Icons.fingerprint,
-                                  size: 15, color: Colors.white70),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          PopupMenuButton<PowerAction>(
-                            tooltip: 'Power Commands',
-                            onSelected: _confirmPowerAction,
-                            itemBuilder: (_) => [
-                              for (final act in PowerAction.values)
-                                PopupMenuItem(
-                                  value: act,
-                                  child: Text(act.displayLabel),
+                          Tooltip(
+                            message: 'Stats Overlay',
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () => setState(() =>
+                                  _showStatsOverlay = !_showStatsOverlay),
+                              child: Padding(
+                                padding: const EdgeInsets.all(3),
+                                child: Icon(
+                                  Icons.speed_rounded,
+                                  size: 16,
+                                  color: _showStatsOverlay
+                                      ? PocketDeskTheme.accent
+                                      : Colors.white70,
                                 ),
-                            ],
-                            child: const Icon(Icons.power_settings_new,
-                                size: 16, color: Colors.white70),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Tooltip(
+                            message: 'Session Controls & Power',
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () => _openSessionMenuSheet(activeProfile),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 6, vertical: 3),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      _dictating
+                                          ? Icons.mic
+                                          : Icons.tune_rounded,
+                                      size: 16,
+                                      color: _dictating
+                                          ? Colors.redAccent
+                                          : PocketDeskTheme.accent,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    const Text(
+                                      'Menu',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
                           ),
                         ],
                       ),
@@ -1070,6 +1538,35 @@ class _ModifierRow extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _StatMetric extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _StatMetric({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(fontSize: 10, color: Colors.white54),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          style: const TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            fontFamily: 'monospace',
+          ),
+        ),
+      ],
     );
   }
 }

@@ -36,6 +36,126 @@ class _MultiSessionScreenState extends State<MultiSessionScreen> {
   final FocusNode _keyboardFocus = FocusNode();
   PointerInputMode _inputMode = PointerInputMode.trackpad;
   bool _showKeyboard = false;
+  int _paneSeq = 100;
+
+  SplitPaneTarget _targetFromHost(PairedHost host) {
+    var endpointHost = '';
+    var endpointPort = 47989;
+    var path = ConnectionPath.lan;
+    if (host.endpoints.lan.isNotEmpty) {
+      final raw = host.endpoints.lan.first;
+      final parts = raw.split(':');
+      endpointHost = parts.first;
+      if (parts.length > 1) {
+        endpointPort = int.tryParse(parts[1]) ?? 47989;
+      }
+    } else if (host.endpoints.tailscaleIp != null &&
+        host.endpoints.tailscaleIp!.isNotEmpty) {
+      endpointHost = host.endpoints.tailscaleIp!;
+      path = ConnectionPath.tailscale;
+    } else if (host.endpoints.magicDns != null &&
+        host.endpoints.magicDns!.isNotEmpty) {
+      endpointHost = host.endpoints.magicDns!;
+      path = ConnectionPath.tailscale;
+    }
+    return SplitPaneTarget(
+      paneId: 'pane_${++_paneSeq}',
+      host: host,
+      endpointHost: endpointHost,
+      endpointPort: endpointPort,
+      path: path,
+    );
+  }
+
+  Future<PairedHost?> _pickHost({required String title}) async {
+    if (widget.allPairedHosts.isEmpty) return null;
+    return showModalBottomSheet<PairedHost>(
+      context: context,
+      backgroundColor: PocketDeskTheme.bgElevated,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style:
+                    const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 10),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final h in widget.allPairedHosts)
+                      ListTile(
+                        leading: const Icon(Icons.desktop_windows_rounded),
+                        title: Text(h.name),
+                        subtitle: Text(
+                          h.endpoints.lan.isNotEmpty
+                              ? 'LAN · ${h.endpoints.lan.first}'
+                              : (h.endpoints.tailscaleIp ??
+                                  h.endpoints.magicDns ??
+                                  'Paired Host'),
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        onTap: () => Navigator.pop(ctx, h),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _addPane() async {
+    if (_coord.panes.length >= 4) return;
+    final host = await _pickHost(title: 'Add PC to Split Screen');
+    if (host == null || !mounted) return;
+    final target = _targetFromHost(host);
+    _connectPane(target);
+    setState(() => _coord.addPane(target, onQualityUpdate: _sendQualityToPane));
+  }
+
+  Future<void> _replacePane(int index) async {
+    final host = await _pickHost(title: 'Replace Pane ${index + 1} Host');
+    if (host == null || !mounted) return;
+    final oldPane = _coord.panes[index];
+    await _sessions.remove(oldPane.paneId)?.dispose();
+    _statuses.remove(oldPane.paneId);
+    final nextTarget = _targetFromHost(host);
+    _connectPane(nextTarget);
+    setState(() {
+      _coord.panes[index] = nextTarget;
+    });
+    _coord.applyBandwidthPolicy(_sendQualityToPane);
+  }
+
+  Future<void> _reconnectPane(int index) async {
+    final pane = _coord.panes[index];
+    await _sessions.remove(pane.paneId)?.dispose();
+    _connectPane(pane);
+    _coord.applyBandwidthPolicy(_sendQualityToPane);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _closePane(int index) async {
+    if (_coord.panes.length <= 1) return;
+    final pane = _coord.panes[index];
+    await _sessions.remove(pane.paneId)?.dispose();
+    _statuses.remove(pane.paneId);
+    if (mounted) {
+      setState(() => _coord.removePane(index, onQualityUpdate: _sendQualityToPane));
+    }
+  }
 
   @override
   void initState() {
@@ -226,6 +346,14 @@ class _MultiSessionScreenState extends State<MultiSessionScreen> {
                                   onPressed: () => setState(
                                       () => _showKeyboard = !_showKeyboard),
                                 ),
+                                if (_coord.panes.length < 4 &&
+                                    widget.allPairedHosts.isNotEmpty)
+                                  IconButton(
+                                    tooltip: 'Add PC Pane',
+                                    icon: const Icon(Icons.add_box_outlined,
+                                        size: 18),
+                                    onPressed: _addPane,
+                                  ),
                               ],
                             ),
                           ),
@@ -421,6 +549,41 @@ class _MultiSessionScreenState extends State<MultiSessionScreen> {
                               : Icons.fullscreen,
                           size: 15,
                         ),
+                      ),
+                    ),
+                    PopupMenuButton<String>(
+                      tooltip: 'Pane Menu',
+                      color: PocketDeskTheme.bgElevated,
+                      onSelected: (action) {
+                        if (action == 'replace') {
+                          _replacePane(index);
+                        } else if (action == 'reconnect') {
+                          _reconnectPane(index);
+                        } else if (action == 'close') {
+                          _closePane(index);
+                        }
+                      },
+                      itemBuilder: (_) => [
+                        const PopupMenuItem(
+                          value: 'replace',
+                          child: Text('Replace PC in Pane'),
+                        ),
+                        const PopupMenuItem(
+                          value: 'reconnect',
+                          child: Text('Reconnect Pane'),
+                        ),
+                        if (_coord.panes.length > 1)
+                          const PopupMenuItem(
+                            value: 'close',
+                            child: Text(
+                              'Close Pane',
+                              style: TextStyle(color: PocketDeskTheme.danger),
+                            ),
+                          ),
+                      ],
+                      child: const Padding(
+                        padding: EdgeInsets.all(4),
+                        child: Icon(Icons.more_vert, size: 15),
                       ),
                     ),
                   ],
