@@ -2,21 +2,15 @@ name: iOS Unsigned IPA (Zero-Fee)
 
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - "v*"
-    branches:
-      - main
-    paths:
-      - "client/ios/**"
-      - "client/pubspec.yaml"
-      - "client/pubspec.lock"
-      - ".github/workflows/ios-unsigned-ipa.yml"
+
+concurrency:
+  group: ios-unsigned-ipa-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-ios-unsigned-ipa:
     name: Build Unsigned iOS IPA (AltStore / Sideloadly)
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 

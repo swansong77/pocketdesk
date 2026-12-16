@@ -7,13 +7,17 @@ on:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   rust-host:
     name: Host Rust (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-15, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -41,7 +45,8 @@ jobs:
 
   flutter-client:
     name: Flutter Client (macOS runner)
-    runs-on: macos-latest
+    needs: [rust-host]
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 

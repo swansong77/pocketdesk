@@ -23,7 +23,7 @@ jobs:
         include:
           - os: windows-latest
             asset: pocketdesk-host-windows-x86_64.zip
-          - os: macos-latest
+          - os: macos-15
             asset: pocketdesk-host-macos-arm64.tar.gz
           - os: ubuntu-latest
             asset: pocketdesk-host-linux-x86_64.tar.gz
@@ -96,7 +96,8 @@ jobs:
 
   build-macos-client:
     name: macOS Client App
-    runs-on: macos-latest
+    needs: [build-host]
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
@@ -172,7 +173,8 @@ jobs:
 
   build-ios-unsigned-ipa:
     name: iOS Client Unsigned IPA ($0)
-    runs-on: macos-latest
+    needs: [build-macos-client]
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
