@@ -7,6 +7,27 @@ use pd_protocol::MonitorInfo;
 
 use crate::{CaptureError, CapturedFrame, PixelFormat, ScreenCapturer};
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+struct CGPoint {
+    x: f64,
+    y: f64,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+struct CGSize {
+    width: f64,
+    height: f64,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+struct CGRect {
+    origin: CGPoint,
+    size: CGSize,
+}
+
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
     fn CGPreflightScreenCaptureAccess() -> bool;
@@ -15,10 +36,13 @@ extern "C" {
         active_displays: *mut u32,
         display_count: *mut u32,
     ) -> i32;
+    fn CGDisplayBounds(display: u32) -> CGRect;
     fn CGDisplayIsMain(display: u32) -> u32;
     fn CGDisplayPixelsWide(display: u32) -> usize;
     fn CGDisplayPixelsHigh(display: u32) -> usize;
     fn CGDisplayCreateImage(display_id: u32) -> *const c_void;
+    fn CGEventCreate(source: *const c_void) -> *const c_void;
+    fn CGEventGetLocation(event: *const c_void) -> CGPoint;
     fn CGImageGetWidth(image: *const c_void) -> usize;
     fn CGImageGetHeight(image: *const c_void) -> usize;
     fn CGImageGetBytesPerRow(image: *const c_void) -> usize;
@@ -125,8 +149,8 @@ impl ScreenCapturer for MacOsCapturer {
             if img.is_null() {
                 return Ok(None);
             }
-            let width = CGImageGetWidth(img) as u32;
-            let height = CGImageGetHeight(img) as u32;
+            let width = CGImageGetWidth(img);
+            let height = CGImageGetHeight(img);
             let src_bpr = CGImageGetBytesPerRow(img);
             let provider = CGImageGetDataProvider(img);
             if provider.is_null() {
@@ -140,21 +164,42 @@ impl ScreenCapturer for MacOsCapturer {
             }
             let len = CFDataGetLength(cf_data) as usize;
             let ptr = CFDataGetBytePtr(cf_data);
-            let dst_stride = (width * 4) as usize;
-            let mut out = vec![0u8; dst_stride * height as usize];
 
-            if !ptr.is_null() && len >= src_bpr * height as usize {
+            // Downscale Retina (>2200px wide) captures 2x so frame size matches logical
+            // display dimensions and avoids saturating mobile Wi-Fi / H.264 decoders.
+            let step = if width > 2200 { 2 } else { 1 };
+            let out_w = ((width / step) & !1).max(16);
+            let out_h = ((height / step) & !1).max(16);
+            let dst_stride = out_w * 4;
+            let mut out = vec![0u8; dst_stride * out_h];
+
+            if !ptr.is_null() && len >= src_bpr * height {
                 let src_slice = std::slice::from_raw_parts(ptr, len);
-                for y in 0..height as usize {
-                    let s_off = y * src_bpr;
-                    let d_off = y * dst_stride;
-                    out[d_off..d_off + dst_stride]
-                        .copy_from_slice(&src_slice[s_off..s_off + dst_stride]);
+                if step == 1 {
+                    for y in 0..out_h {
+                        let s_off = y * src_bpr;
+                        let d_off = y * dst_stride;
+                        out[d_off..d_off + dst_stride]
+                            .copy_from_slice(&src_slice[s_off..s_off + dst_stride]);
+                    }
+                } else {
+                    for y in 0..out_h {
+                        let sy = (y * step).min(height - 1);
+                        let row_base = sy * src_bpr;
+                        let d_row = y * dst_stride;
+                        for x in 0..out_w {
+                            let sx = (x * step).min(width - 1) * 4;
+                            let dx = d_row + x * 4;
+                            out[dx..dx + 4].copy_from_slice(&src_slice[row_base + sx..row_base + sx + 4]);
+                        }
+                    }
                 }
             }
 
             CFRelease(cf_data);
             CFRelease(img);
+
+            overlay_cursor_if_inside(self.active_did, &mut out, out_w, out_h);
 
             let timestamp_us = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -162,13 +207,92 @@ impl ScreenCapturer for MacOsCapturer {
                 .unwrap_or(0);
 
             Ok(Some(CapturedFrame {
-                width,
-                height,
+                width: out_w as u32,
+                height: out_h as u32,
                 stride: dst_stride as u32,
                 format: PixelFormat::Bgra8,
                 data: out,
                 timestamp_us,
             }))
+        }
+    }
+}
+
+/// Composites a crisp cursor arrow into the captured BGRA buffer because
+/// `CGDisplayCreateImage` omits the hardware mouse pointer on macOS.
+fn overlay_cursor_if_inside(display_id: u32, buf: &mut [u8], width: usize, height: usize) {
+    unsafe {
+        let evt = CGEventCreate(std::ptr::null());
+        if evt.is_null() {
+            return;
+        }
+        let pt = CGEventGetLocation(evt);
+        CFRelease(evt);
+
+        let bounds = CGDisplayBounds(display_id);
+        if bounds.size.width <= 0.0 || bounds.size.height <= 0.0 {
+            return;
+        }
+        let rel_x = (pt.x - bounds.origin.x) / bounds.size.width;
+        let rel_y = (pt.y - bounds.origin.y) / bounds.size.height;
+        if !(0.0..=1.0).contains(&rel_x) || !(0.0..=1.0).contains(&rel_y) {
+            return;
+        }
+
+        let cx = (rel_x * width as f64).round() as isize;
+        let cy = (rel_y * height as f64).round() as isize;
+
+        // 12x18 crisp pointer: 0 = transparent, 1 = black border, 2 = white fill.
+        #[rustfmt::skip]
+        const CURSOR: [[u8; 12]; 18] = [
+            [1,0,0,0,0,0,0,0,0,0,0,0],
+            [1,1,0,0,0,0,0,0,0,0,0,0],
+            [1,2,1,0,0,0,0,0,0,0,0,0],
+            [1,2,2,1,0,0,0,0,0,0,0,0],
+            [1,2,2,2,1,0,0,0,0,0,0,0],
+            [1,2,2,2,2,1,0,0,0,0,0,0],
+            [1,2,2,2,2,2,1,0,0,0,0,0],
+            [1,2,2,2,2,2,2,1,0,0,0,0],
+            [1,2,2,2,2,2,2,2,1,0,0,0],
+            [1,2,2,2,2,2,2,2,2,1,0,0],
+            [1,2,2,2,2,2,2,2,2,2,1,0],
+            [1,2,2,2,2,2,2,1,1,1,1,1],
+            [1,2,2,2,1,2,2,1,0,0,0,0],
+            [1,2,2,1,0,1,2,2,1,0,0,0],
+            [1,2,1,0,0,1,2,2,1,0,0,0],
+            [1,1,0,0,0,0,1,2,2,1,0,0],
+            [1,0,0,0,0,0,1,2,2,1,0,0],
+            [0,0,0,0,0,0,0,1,1,0,0,0],
+        ];
+
+        for (ry, row) in CURSOR.iter().enumerate() {
+            let py = cy + ry as isize;
+            if py < 0 || py >= height as isize {
+                continue;
+            }
+            for (rx, &pix) in row.iter().enumerate() {
+                if pix == 0 {
+                    continue;
+                }
+                let px = cx + rx as isize;
+                if px < 0 || px >= width as isize {
+                    continue;
+                }
+                let off = (py as usize * width + px as usize) * 4;
+                if off + 4 <= buf.len() {
+                    if pix == 1 {
+                        buf[off] = 16;
+                        buf[off + 1] = 16;
+                        buf[off + 2] = 16;
+                        buf[off + 3] = 255;
+                    } else {
+                        buf[off] = 255;
+                        buf[off + 1] = 255;
+                        buf[off + 2] = 255;
+                        buf[off + 3] = 255;
+                    }
+                }
+            }
         }
     }
 }

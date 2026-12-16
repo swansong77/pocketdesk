@@ -287,7 +287,7 @@ fn create_vt_session(
         set_cf_i32_property(
             session,
             kVTCompressionPropertyKey_MaxKeyFrameInterval,
-            fps * 2,
+            fps,
         );
 
         let prep = VTCompressionSessionPrepareToEncodeFrames(session);

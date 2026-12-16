@@ -25,6 +25,8 @@ use webrtc::media::Sample;
 use webrtc::peer_connection::configuration::RTCConfiguration;
 use webrtc::peer_connection::peer_connection_state::RTCPeerConnectionState;
 use webrtc::peer_connection::sdp::session_description::RTCSessionDescription;
+use webrtc::rtcp::payload_feedbacks::full_intra_request::FullIntraRequest;
+use webrtc::rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication;
 use webrtc::rtp_transceiver::rtp_codec::RTCRtpCodecCapability;
 use webrtc::track::track_local::track_local_static_sample::TrackLocalStaticSample;
 use webrtc::track::track_local::TrackLocal;
@@ -84,7 +86,8 @@ impl HostWebRtcSession {
             "pocketdesk-audio".to_owned(),
         ));
 
-        pc.add_track(Arc::clone(&video_track) as Arc<dyn TrackLocal + Send + Sync>)
+        let video_sender = pc
+            .add_track(Arc::clone(&video_track) as Arc<dyn TrackLocal + Send + Sync>)
             .await?;
 
         let monitors = capturer.list_monitors().unwrap_or_default();
@@ -99,6 +102,29 @@ impl HostWebRtcSession {
         let force_kf = Arc::new(Mutex::new(true));
 
         let (shutdown_tx, mut shutdown_rx) = mpsc::channel::<()>(1);
+
+        let kf_conn = Arc::clone(&force_kf);
+        pc.on_peer_connection_state_change(Box::new(move |state: RTCPeerConnectionState| {
+            let kf = Arc::clone(&kf_conn);
+            Box::pin(async move {
+                if state == RTCPeerConnectionState::Connected {
+                    *kf.lock().await = true;
+                }
+            })
+        }));
+
+        let kf_rtcp = Arc::clone(&force_kf);
+        tokio::spawn(async move {
+            while let Ok((pkts, _)) = video_sender.read_rtcp().await {
+                let needs_kf = pkts.iter().any(|p| {
+                    p.as_any().is::<PictureLossIndication>()
+                        || p.as_any().is::<FullIntraRequest>()
+                });
+                if needs_kf {
+                    *kf_rtcp.lock().await = true;
+                }
+            }
+        });
 
         pc.on_ice_candidate(Box::new(move |candidate| {
             let tx = on_ice_candidate.clone();
@@ -256,13 +282,8 @@ impl HostWebRtcSession {
             .spawn(move || {
                 let mut encoder: Option<Box<dyn pd_encode::VideoEncoder>> = None;
                 while !shutdown_worker.load(std::sync::atomic::Ordering::Relaxed) {
-                    if matches!(
-                        pc_worker.connection_state(),
-                        RTCPeerConnectionState::Closed
-                            | RTCPeerConnectionState::Failed
-                            | RTCPeerConnectionState::Disconnected
-                    ) {
-                        std::thread::sleep(Duration::from_millis(50));
+                    if pc_worker.connection_state() != RTCPeerConnectionState::Connected {
+                        std::thread::sleep(Duration::from_millis(25));
                         continue;
                     }
 
