@@ -41,45 +41,69 @@ class _HomeScreenState extends State<HomeScreen> {
   AppSettings _settings = const AppSettings();
   Timer? _pollTimer;
 
+  String? _initError;
+
   @override
   void initState() {
     super.initState();
     _init();
   }
 
-  Future<void> _init() async {
-    _settings = await _settingsStore.load();
-    PocketDeskHaptics.enabled = _settings.hapticsEnabled;
-
+  Future<ClientIdentity> _ensureIdentity() async {
+    final existing = _identity;
+    if (existing != null) return existing;
     final identity = await _store.loadOrCreateIdentity(
       Platform.localHostname.isNotEmpty
           ? Platform.localHostname
           : 'PocketDesk-Client',
     );
-    final hosts = await _store.loadPairedHosts();
-    if (!mounted) return;
-    setState(() {
-      _identity = identity;
-      _hosts = hosts;
-    });
-
-    if (!_settings.hasSeenGettingStarted && hosts.isEmpty) {
-      final updatedSettings = _settings.copyWith(hasSeenGettingStarted: true);
-      _settings = updatedSettings;
-      unawaited(_settingsStore.save(updatedSettings));
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _openGettingStarted(isFirstRun: true);
-        }
+    if (mounted) {
+      setState(() {
+        _identity = identity;
+        _initError = null;
       });
     }
+    return identity;
+  }
 
-    await _discovery.startMdnsBrowse();
-    await _refreshAllHosts();
-    _pollTimer = Timer.periodic(
-      const Duration(seconds: 4),
-      (_) => _refreshAllHosts(),
-    );
+  Future<void> _init() async {
+    try {
+      _settings = await _settingsStore.load();
+      PocketDeskHaptics.enabled = _settings.hapticsEnabled;
+
+      final identity = await _ensureIdentity();
+      final hosts = await _store.loadPairedHosts();
+      if (!mounted) return;
+      setState(() {
+        _identity = identity;
+        _hosts = hosts;
+        _initError = null;
+      });
+
+      if (!_settings.hasSeenGettingStarted && hosts.isEmpty) {
+        final updatedSettings = _settings.copyWith(hasSeenGettingStarted: true);
+        _settings = updatedSettings;
+        unawaited(_settingsStore.save(updatedSettings));
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            _openGettingStarted(isFirstRun: true);
+          }
+        });
+      }
+
+      try {
+        await _discovery.startMdnsBrowse();
+      } catch (_) {}
+      await _refreshAllHosts();
+      _pollTimer?.cancel();
+      _pollTimer = Timer.periodic(
+        const Duration(seconds: 4),
+        (_) => _refreshAllHosts(),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _initError = '$e');
+    }
   }
 
   Future<void> _refreshAllHosts() async {
@@ -97,8 +121,17 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _openPairing() async {
-    final identity = _identity;
-    if (identity == null) return;
+    late final ClientIdentity identity;
+    try {
+      identity = await _ensureIdentity();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not initialize client identity: $e')),
+      );
+      return;
+    }
+    if (!mounted) return;
     final paired = await Navigator.of(context).push<PairedHost>(
       MaterialPageRoute(
         builder: (_) => QrPairScreen(identity: identity, store: _store),
@@ -109,6 +142,10 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!mounted) return;
       setState(() => _hosts = hosts);
       await _refreshAllHosts();
+    } else if (_initError != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Initialization note: $_initError')),
+      );
     }
   }
 

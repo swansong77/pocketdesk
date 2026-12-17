@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:ui';
 
 import 'package:desktop_drop/desktop_drop.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -18,7 +17,7 @@ import '../../core/config/letterbox_solver.dart';
 import '../../core/input/haptics.dart';
 import '../../core/input/keyboard_bridge.dart';
 import '../../core/input/modifier_state.dart';
-import '../../core/input/touch_mapper.dart';
+import '../../core/input/remote_pointer_helper.dart';
 import '../../core/input/trackpad_controller.dart';
 import '../../core/protocol/identity_store.dart';
 import '../../core/protocol/models.dart';
@@ -54,6 +53,7 @@ class SessionScreen extends StatefulWidget {
 class _SessionScreenState extends State<SessionScreen> {
   late final PocketDeskSession _session;
   late final TrackpadController _trackpad;
+  final RemotePointerDispatcher _pointerDispatcher = RemotePointerDispatcher();
   final StickyModifierController _modifiers = StickyModifierController();
   final TransformationController _zoomController = TransformationController();
   final DockRepository _dockRepo = DockRepository();
@@ -991,133 +991,115 @@ class _SessionScreenState extends State<SessionScreen> {
                       },
                       child: InteractiveViewer(
                         transformationController: _zoomController,
+                        panEnabled: _currentZoom > 1.02 &&
+                            !_pointerDispatcher.hasPressedMouseButton,
                         minScale: 1.0,
                         maxScale: 6.0,
-                        child: Listener(
-                          behavior: HitTestBehavior.opaque,
-                          onPointerSignal: (signal) {
-                            if (signal is PointerScrollEvent) {
-                              _session.sendInput({
-                                'type': 'scroll',
-                                'dx': -signal.scrollDelta.dx * 0.04,
-                                'dy': -signal.scrollDelta.dy * 0.04,
-                              });
-                            }
-                          },
-                          onPointerDown: (e) {
-                            _twoFingerHoldPointers.add(e.pointer);
-                            if (_twoFingerHoldPointers.length == 2) {
-                              _twoFingerLongPressTimer?.cancel();
-                              _twoFingerLongPressTimer = Timer(
-                                const Duration(milliseconds: 520),
-                                () {
-                                  if (mounted &&
-                                      _twoFingerHoldPointers.length == 2) {
-                                    setState(() => _showFloatingOverlay =
-                                        !_showFloatingOverlay);
-                                  }
-                                },
-                              );
-                            } else {
-                              _twoFingerLongPressTimer?.cancel();
-                            }
-
-                            if (e.kind == PointerDeviceKind.mouse) {
-                              _session.sendInput({
-                                'type': 'mouse_button',
-                                'button':
-                                    (e.buttons & kSecondaryMouseButton) != 0
-                                        ? 'right'
-                                        : 'left',
-                                'down': true,
-                              });
-                              return;
-                            }
-                            if (_inputMode == PointerInputMode.trackpad) {
-                              _trackpad.onPointerDown(
-                                  e.pointer, e.localPosition);
-                            } else {
-                              final norm =
-                                  TouchCoordinateMapper.toNormalizedRemote(
-                                localPointInVideoViewport: e.localPosition,
-                                viewportSize: viewSize,
-                                videoAspectRatio: _activeAspectRatio,
-                                alignment: videoAlign,
-                              );
-                              if (norm != null) {
-                                _session.sendInput({
-                                  'type': 'pointer_abs',
-                                  'x': norm.dx,
-                                  'y': norm.dy,
-                                  'monitor_id': _activeMonitorId,
-                                });
-                                _session.sendInput({
-                                  'type': 'mouse_button',
-                                  'button': 'left',
-                                  'down': true,
-                                });
-                              }
-                            }
-                          },
-                          onPointerMove: (e) {
-                            if (e.delta.distance > 6) {
-                              _twoFingerLongPressTimer?.cancel();
-                            }
-                            if (e.kind == PointerDeviceKind.mouse) {
-                              _session.sendInput({
-                                'type': 'pointer_move',
-                                'dx': e.delta.dx,
-                                'dy': e.delta.dy,
-                              });
-                              return;
-                            }
-                            if (_inputMode == PointerInputMode.trackpad) {
-                              _trackpad.onPointerMove(
-                                  e.pointer, e.localPosition);
-                            }
-                          },
-                          onPointerUp: (e) {
-                            _twoFingerHoldPointers.remove(e.pointer);
-                            _twoFingerLongPressTimer?.cancel();
-                            if (e.kind == PointerDeviceKind.mouse) {
-                              _session.sendInput({
-                                'type': 'mouse_button',
-                                'button': 'left',
-                                'down': false,
-                              });
-                              return;
-                            }
-                            if (_inputMode == PointerInputMode.trackpad) {
-                              _trackpad.onPointerUp(e.pointer);
-                            } else {
-                              _session.sendInput({
-                                'type': 'mouse_button',
-                                'button': 'left',
-                                'down': false,
-                              });
-                            }
-                          },
-                          onPointerCancel: (e) {
-                            _twoFingerHoldPointers.remove(e.pointer);
-                            _twoFingerLongPressTimer?.cancel();
-                            _trackpad.onPointerCancel(e.pointer);
-                          },
-                          child: Padding(
-                            padding: EdgeInsets.only(
-                              top: dockOnTop ? 66.0 : 0.0,
-                              bottom: dockOnTop ? 0.0 : 66.0,
-                            ),
-                            child: Align(
-                              alignment: videoAlign,
-                              child: AspectRatio(
-                                aspectRatio: _activeAspectRatio,
-                                child: RTCVideoView(
-                                  _session.renderer,
-                                  objectFit: RTCVideoViewObjectFit
-                                      .RTCVideoViewObjectFitContain,
+                        child: Padding(
+                          padding: EdgeInsets.only(
+                            top: dockOnTop ? 66.0 : 0.0,
+                            bottom: dockOnTop ? 0.0 : 66.0,
+                          ),
+                          child: LayoutBuilder(
+                            builder: (context, innerConstraints) {
+                              final paddedSize = innerConstraints.biggest;
+                              return MouseRegion(
+                                cursor: SystemMouseCursors.precise,
+                                child: Listener(
+                                  behavior: HitTestBehavior.opaque,
+                                  onPointerSignal: (signal) =>
+                                      _pointerDispatcher.handleSignal(
+                                    signal,
+                                    emit: _session.sendInput,
+                                  ),
+                                  onPointerHover: (e) =>
+                                      _pointerDispatcher.handleHover(
+                                    e,
+                                    viewportSize: paddedSize,
+                                    videoAspectRatio: _activeAspectRatio,
+                                    alignment: videoAlign,
+                                    monitorId: _activeMonitorId,
+                                    emit: _session.sendInput,
+                                  ),
+                                  onPointerDown: (e) {
+                                    _twoFingerHoldPointers.add(e.pointer);
+                                    if (_twoFingerHoldPointers.length == 2) {
+                                      _twoFingerLongPressTimer?.cancel();
+                                      _twoFingerLongPressTimer = Timer(
+                                        const Duration(milliseconds: 520),
+                                        () {
+                                          if (mounted &&
+                                              _twoFingerHoldPointers.length ==
+                                                  2) {
+                                            setState(() =>
+                                                _showFloatingOverlay =
+                                                    !_showFloatingOverlay);
+                                          }
+                                        },
+                                      );
+                                    } else {
+                                      _twoFingerLongPressTimer?.cancel();
+                                    }
+                                    _pointerDispatcher.handleDown(
+                                      e,
+                                      inputMode: _inputMode,
+                                      trackpad: _trackpad,
+                                      viewportSize: paddedSize,
+                                      videoAspectRatio: _activeAspectRatio,
+                                      alignment: videoAlign,
+                                      monitorId: _activeMonitorId,
+                                      emit: _session.sendInput,
+                                    );
+                                  },
+                                  onPointerMove: (e) {
+                                    if (e.delta.distance > 6) {
+                                      _twoFingerLongPressTimer?.cancel();
+                                    }
+                                    _pointerDispatcher.handleMove(
+                                      e,
+                                      inputMode: _inputMode,
+                                      trackpad: _trackpad,
+                                      viewportSize: paddedSize,
+                                      videoAspectRatio: _activeAspectRatio,
+                                      alignment: videoAlign,
+                                      monitorId: _activeMonitorId,
+                                      emit: _session.sendInput,
+                                    );
+                                  },
+                                  onPointerUp: (e) {
+                                    _twoFingerHoldPointers.remove(e.pointer);
+                                    _twoFingerLongPressTimer?.cancel();
+                                    _pointerDispatcher.handleUp(
+                                      e,
+                                      inputMode: _inputMode,
+                                      trackpad: _trackpad,
+                                      emit: _session.sendInput,
+                                    );
+                                  },
+                                  onPointerCancel: (e) {
+                                    _twoFingerHoldPointers.remove(e.pointer);
+                                    _twoFingerLongPressTimer?.cancel();
+                                    _pointerDispatcher.handleCancel(
+                                      e,
+                                      inputMode: _inputMode,
+                                      trackpad: _trackpad,
+                                      emit: _session.sendInput,
+                                    );
+                                  },
+                                  child: Align(
+                                    alignment: videoAlign,
+                                    child: AspectRatio(
+                                      aspectRatio: _activeAspectRatio,
+                                      child: RTCVideoView(
+                                        _session.renderer,
+                                        objectFit: RTCVideoViewObjectFit
+                                            .RTCVideoViewObjectFitContain,
+                                      ),
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            ),
+                              );
+                            },
                           ),
                         ),
                       ),

@@ -1,10 +1,15 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pocketdesk_client/app/theme.dart';
 import 'package:pocketdesk_client/core/config/app_settings.dart';
 import 'package:pocketdesk_client/core/config/home_widget_bridge.dart';
 import 'package:pocketdesk_client/core/input/haptics.dart';
+import 'package:pocketdesk_client/core/input/remote_pointer_helper.dart';
 import 'package:pocketdesk_client/core/input/trackpad_controller.dart';
+import 'package:pocketdesk_client/core/protocol/identity_store.dart';
 import 'package:pocketdesk_client/core/protocol/models.dart';
 import 'package:pocketdesk_client/features/onboarding/getting_started_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -93,12 +98,13 @@ void main() {
   });
 
   group('TrackpadController live sensitivity', () {
-    test('applies updated sensitivity and scrollScale dynamically', () {
+    test('applies updated sensitivity and acceleration smoothly', () {
       final events = <Map<String, dynamic>>[];
       final ctrl = TrackpadController(
         emit: events.add,
         sensitivity: 1.0,
         scrollScale: 0.1,
+        accelerated: false,
       );
 
       ctrl.onPointerDown(1, const Offset(10, 10));
@@ -110,6 +116,75 @@ void main() {
       ctrl.onPointerMove(1, const Offset(30, 10));
       expect(events.last['dx'], closeTo(20.0, 1e-6));
       ctrl.onPointerUp(1);
+
+      // With acceleration enabled, fast swipes boost further and fractional
+      // micro-deltas accumulate instead of truncating to zero.
+      events.clear();
+      final accel = TrackpadController(emit: events.add, sensitivity: 1.5);
+      accel.onPointerDown(2, Offset.zero);
+      accel.onPointerMove(2, const Offset(0.5, 0));
+      accel.onPointerMove(2, const Offset(1.0, 0));
+      expect(events.isNotEmpty, isTrue);
+      accel.onPointerMove(2, const Offset(16.0, 0));
+      expect((events.last['dx'] as num).toDouble(), greaterThan(30.0));
+      accel.onPointerUp(2);
+    });
+  });
+
+  group('RemotePointerDispatcher desktop mouse', () {
+    test('maps desktop mouse hover, right click, and matching button release',
+        () {
+      final events = <Map<String, dynamic>>[];
+      final dispatcher = RemotePointerDispatcher();
+      final trackpad = TrackpadController(emit: events.add);
+
+      dispatcher.handleHover(
+        const PointerHoverEvent(
+          kind: PointerDeviceKind.mouse,
+          position: Offset(400, 300),
+        ),
+        viewportSize: const Size(800, 600),
+        videoAspectRatio: 4 / 3,
+        alignment: Alignment.center,
+        monitorId: 'cg-1',
+        emit: events.add,
+      );
+      expect(events.last['type'], 'pointer_abs');
+      expect(events.last['x'], closeTo(0.5, 1e-6));
+      expect(events.last['y'], closeTo(0.5, 1e-6));
+
+      dispatcher.handleDown(
+        const PointerDownEvent(
+          pointer: 9,
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+          position: Offset(400, 300),
+        ),
+        inputMode: PointerInputMode.trackpad,
+        trackpad: trackpad,
+        viewportSize: const Size(800, 600),
+        videoAspectRatio: 4 / 3,
+        alignment: Alignment.center,
+        monitorId: 'cg-1',
+        emit: events.add,
+      );
+      expect(events.last['type'], 'mouse_button');
+      expect(events.last['button'], 'right');
+      expect(events.last['down'], isTrue);
+
+      dispatcher.handleUp(
+        const PointerUpEvent(
+          pointer: 9,
+          kind: PointerDeviceKind.mouse,
+          position: Offset(400, 300),
+        ),
+        inputMode: PointerInputMode.trackpad,
+        trackpad: trackpad,
+        emit: events.add,
+      );
+      expect(events.last['type'], 'mouse_button');
+      expect(events.last['button'], 'right');
+      expect(events.last['down'], isFalse);
     });
   });
 
@@ -139,4 +214,76 @@ void main() {
       expect(paired, isTrue);
     });
   });
+
+  group('IdentityStore fallback recovery', () {
+    test('falls back cleanly when Keychain throws -34018 entitlement error',
+        () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final store = IdentityStore(storage: const _ThrowingSecureStorage());
+
+      final id1 = await store.loadOrCreateIdentity('Mac-Test');
+      final id2 = await store.loadOrCreateIdentity('Mac-Test');
+      expect(id1.deviceId, equals(id2.deviceId));
+      expect(id1.publicKeyB64, equals(id2.publicKeyB64));
+
+      const host = PairedHost(
+        hostId: 'h-mac-1',
+        name: 'Mac Mini',
+        ed25519PubB64: 'pub-key',
+        endpoints: HostEndpoints(lan: ['192.168.1.11:47989']),
+        macAddrs: [],
+      );
+      await store.savePairedHost(host);
+      final hosts = await store.loadPairedHosts();
+      expect(hosts.length, 1);
+      expect(hosts.first.hostId, 'h-mac-1');
+    });
+  });
+}
+
+class _ThrowingSecureStorage extends FlutterSecureStorage {
+  const _ThrowingSecureStorage();
+
+  PlatformException _err() => PlatformException(
+        code: 'Unexpected security result code',
+        message: 'A required entitlement is not present.',
+        details: '-34018',
+      );
+
+  @override
+  Future<String?> read({
+    required String key,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async =>
+      throw _err();
+
+  @override
+  Future<void> write({
+    required String key,
+    required String? value,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async =>
+      throw _err();
+
+  @override
+  Future<void> delete({
+    required String key,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async =>
+      throw _err();
 }

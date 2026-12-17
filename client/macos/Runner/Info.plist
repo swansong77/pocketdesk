@@ -24,6 +24,14 @@
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>$(PRODUCT_COPYRIGHT)</string>
+	<key>NSCameraUsageDescription</key>
+	<string>PocketDesk uses the camera to scan pairing QR codes from your host PCs.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>PocketDesk discovers and connects directly to your host PCs on your home network.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_pocketdesk._tcp</string>
+	</array>
 	<key>NSMainNibFile</key>
 	<string>MainMenu</string>
 	<key>NSPrincipalClass</key>

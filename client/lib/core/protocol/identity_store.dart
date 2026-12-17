@@ -1,20 +1,26 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import 'models.dart';
 
-/// Stores the client's Ed25519 identity in Android Keystore / iOS Keychain / OS Credential Store.
+/// Stores the client's Ed25519 identity in Android Keystore / iOS Keychain / OS Credential Store,
+/// with a user-private file fallback when OS Keychain entitlements (e.g. ad-hoc macOS -34018) are unavailable.
 class IdentityStore {
   static const _keyIdentity = 'pd_client_identity_v1';
   static const _keyPairedHosts = 'pd_paired_hosts_v1';
 
   final FlutterSecureStorage _storage;
   final Ed25519 _ed25519 = Ed25519();
+  final Map<String, String> _memoryFallback = {};
+  bool _preferFallback = false;
 
   IdentityStore({FlutterSecureStorage? storage})
       : _storage = storage ??
@@ -23,10 +29,99 @@ class IdentityStore {
               iOptions: IOSOptions(
                 accessibility: KeychainAccessibility.unlocked_this_device,
               ),
+              mOptions: MacOsOptions(
+                useDataProtectionKeyChain: false,
+              ),
             );
 
+  Future<File?> _fallbackFile() async {
+    try {
+      final dir = await getApplicationSupportDirectory();
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+      return File('${dir.path}${Platform.pathSeparator}pocketdesk_keystore_v1.json');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Map<String, String>> _loadFallbackMap() async {
+    final file = await _fallbackFile();
+    if (file != null && await file.exists()) {
+      try {
+        final decoded = jsonDecode(await file.readAsString());
+        if (decoded is Map) {
+          return decoded.map((k, v) => MapEntry('$k', '$v'));
+        }
+      } catch (_) {}
+    }
+    return Map<String, String>.from(_memoryFallback);
+  }
+
+  Future<void> _saveFallbackMap(Map<String, String> map) async {
+    _memoryFallback
+      ..clear()
+      ..addAll(map);
+    final file = await _fallbackFile();
+    if (file == null) return;
+    await file.writeAsString(jsonEncode(map), flush: true);
+    if (!Platform.isWindows) {
+      try {
+        await Process.run('chmod', ['600', file.path]);
+      } catch (_) {}
+    }
+  }
+
+  Future<String?> _readSecret(String key) async {
+    if (!_preferFallback) {
+      try {
+        final val = await _storage.read(key: key);
+        if (val != null) return val;
+      } on PlatformException {
+        _preferFallback = true;
+      } on MissingPluginException {
+        _preferFallback = true;
+      }
+    }
+    final fallback = await _loadFallbackMap();
+    return fallback[key];
+  }
+
+  Future<void> _writeSecret(String key, String value) async {
+    if (!_preferFallback) {
+      try {
+        await _storage.write(key: key, value: value);
+        return;
+      } on PlatformException {
+        _preferFallback = true;
+      } on MissingPluginException {
+        _preferFallback = true;
+      }
+    }
+    final fallback = await _loadFallbackMap();
+    fallback[key] = value;
+    await _saveFallbackMap(fallback);
+  }
+
+  Future<void> _deleteSecret(String key) async {
+    if (!_preferFallback) {
+      try {
+        await _storage.delete(key: key);
+      } on PlatformException {
+        _preferFallback = true;
+      } on MissingPluginException {
+        _preferFallback = true;
+      }
+    }
+    final fallback = await _loadFallbackMap();
+    if (fallback.remove(key) != null) {
+      await _saveFallbackMap(fallback);
+    }
+  }
+
   Future<ClientIdentity> loadOrCreateIdentity(String deviceName) async {
-    final existing = await _storage.read(key: _keyIdentity);
+    final existing = await _readSecret(_keyIdentity);
     if (existing != null) {
       final map = jsonDecode(existing) as Map<String, dynamic>;
       final seed = base64Decode(map['seed_b64'] as String);
@@ -45,9 +140,9 @@ class IdentityStore {
     final pub = await keyPair.extractPublicKey();
     final id = const Uuid().v4();
 
-    await _storage.write(
-      key: _keyIdentity,
-      value: jsonEncode({
+    await _writeSecret(
+      _keyIdentity,
+      jsonEncode({
         'device_id': id,
         'name': deviceName,
         'seed_b64': base64Encode(seed),
@@ -63,7 +158,7 @@ class IdentityStore {
   }
 
   Future<List<PairedHost>> loadPairedHosts() async {
-    final raw = await _storage.read(key: _keyPairedHosts);
+    final raw = await _readSecret(_keyPairedHosts);
     if (raw == null || raw.isEmpty) return [];
     final list = jsonDecode(raw) as List<dynamic>;
     return list
@@ -79,32 +174,32 @@ class IdentityStore {
     } else {
       hosts.add(host);
     }
-    await _storage.write(
-      key: _keyPairedHosts,
-      value: jsonEncode(hosts.map((h) => h.toJson()).toList()),
+    await _writeSecret(
+      _keyPairedHosts,
+      jsonEncode(hosts.map((h) => h.toJson()).toList()),
     );
   }
 
   Future<void> removePairedHost(String hostId) async {
     final hosts = await loadPairedHosts();
     hosts.removeWhere((h) => h.hostId == hostId);
-    await _storage.write(
-      key: _keyPairedHosts,
-      value: jsonEncode(hosts.map((h) => h.toJson()).toList()),
+    await _writeSecret(
+      _keyPairedHosts,
+      jsonEncode(hosts.map((h) => h.toJson()).toList()),
     );
     await clearHostUnlockPassword(hostId);
   }
 
   Future<void> saveHostUnlockPassword(String hostId, String password) {
-    return _storage.write(key: 'pd_unlock_pw_$hostId', value: password);
+    return _writeSecret('pd_unlock_pw_$hostId', password);
   }
 
   Future<String?> loadHostUnlockPassword(String hostId) {
-    return _storage.read(key: 'pd_unlock_pw_$hostId');
+    return _readSecret('pd_unlock_pw_$hostId');
   }
 
   Future<void> clearHostUnlockPassword(String hostId) {
-    return _storage.delete(key: 'pd_unlock_pw_$hostId');
+    return _deleteSecret('pd_unlock_pw_$hostId');
   }
 }
 

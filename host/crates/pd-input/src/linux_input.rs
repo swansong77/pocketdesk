@@ -44,6 +44,21 @@ impl InputInjector for LinuxInputInjector {
                     ])
                     .status();
             }
+            InputMessage::PointerAbs { x, y, .. } => {
+                if let Ok(out) = Command::new("xdotool").arg("getdisplaygeometry").output() {
+                    let txt = String::from_utf8_lossy(&out.stdout);
+                    let mut parts = txt.split_whitespace();
+                    if let (Some(ws), Some(hs)) = (parts.next(), parts.next()) {
+                        if let (Ok(w), Ok(h)) = (ws.parse::<f64>(), hs.parse::<f64>()) {
+                            let px = (x.clamp(0.0, 1.0) as f64 * w).round() as i32;
+                            let py = (y.clamp(0.0, 1.0) as f64 * h).round() as i32;
+                            let _ = Command::new("xdotool")
+                                .args(["mousemove", &px.to_string(), &py.to_string()])
+                                .status();
+                        }
+                    }
+                }
+            }
             InputMessage::MouseButton { button, down } => {
                 let btn = match button {
                     MouseButtonKind::Left => "1",

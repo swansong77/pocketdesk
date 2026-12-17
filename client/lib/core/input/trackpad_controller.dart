@@ -5,7 +5,7 @@ import '../protocol/models.dart';
 typedef InputEmitter = void Function(Map<String, dynamic> event);
 
 /// Stateful multi-touch trackpad gesture interpreter:
-/// - 1-finger move -> relative pointer move
+/// - 1-finger move -> velocity-accelerated relative pointer move with sub-pixel accumulation
 /// - 1-finger tap -> left click
 /// - double-tap + drag -> left button down while dragging
 /// - 2-finger tap -> right click
@@ -14,6 +14,7 @@ class TrackpadController {
   final InputEmitter emit;
   double sensitivity;
   double scrollScale;
+  bool accelerated;
 
   final Map<int, Offset> _activePointers = {};
   final Map<int, Offset> _startPositions = {};
@@ -23,16 +24,28 @@ class TrackpadController {
   bool _dragPending = false;
   bool _dragActive = false;
   int _maxPointerCount = 0;
+  double _remX = 0.0;
+  double _remY = 0.0;
 
-  static const double _tapSlopPx = 8.0;
+  static const double _tapSlopPx = 10.0;
   static const Duration _tapMaxDuration = Duration(milliseconds: 240);
   static const Duration _doubleTapDragWindow = Duration(milliseconds: 280);
 
   TrackpadController({
     required this.emit,
-    this.sensitivity = 1.35,
-    this.scrollScale = 0.06,
+    this.sensitivity = 1.6,
+    this.scrollScale = 0.08,
+    this.accelerated = true,
   });
+
+  double _gainForDelta(Offset delta) {
+    if (!accelerated) return sensitivity;
+    final speed = delta.distance;
+    // Keep tiny finger adjustments precise (~0.95x), accelerate medium/fast swipes up to 3.8x
+    // so crossing wide desktop monitors from a phone screen takes 1-2 comfortable swipes.
+    final accel = (0.95 + speed * 0.20).clamp(0.95, 3.8);
+    return sensitivity * accel;
+  }
 
   void onPointerDown(int pointerId, Offset position) {
     final now = DateTime.now();
@@ -42,6 +55,8 @@ class TrackpadController {
       _firstDownAt = now;
       _movedBeyondTapSlop = false;
       _maxPointerCount = 1;
+      _remX = 0.0;
+      _remY = 0.0;
       _dragPending = _lastTapAt != null &&
           now.difference(_lastTapAt!) <= _doubleTapDragWindow;
     } else {
@@ -74,12 +89,34 @@ class TrackpadController {
           'down': true,
         });
       }
-      if (delta.dx.abs() > 0.01 || delta.dy.abs() > 0.01) {
-        emit({
-          'type': 'pointer_move',
-          'dx': delta.dx * sensitivity,
-          'dy': delta.dy * sensitivity,
-        });
+      if (delta.dx.abs() > 0.005 || delta.dy.abs() > 0.005) {
+        final gain = _gainForDelta(delta);
+        _remX += delta.dx * gain;
+        _remY += delta.dy * gain;
+        // Preserve sub-pixel fractions so integer SendInput/xdotool hosts move smoothly on micro-swipes.
+        if (accelerated) {
+          final emitX = _remX.truncateToDouble();
+          final emitY = _remY.truncateToDouble();
+          _remX -= emitX;
+          _remY -= emitY;
+          if (emitX != 0.0 || emitY != 0.0) {
+            emit({
+              'type': 'pointer_move',
+              'dx': emitX,
+              'dy': emitY,
+            });
+          }
+        } else {
+          final emitX = _remX;
+          final emitY = _remY;
+          _remX = 0.0;
+          _remY = 0.0;
+          emit({
+            'type': 'pointer_move',
+            'dx': emitX,
+            'dy': emitY,
+          });
+        }
       }
     } else if (_activePointers.length == 2) {
       emit({

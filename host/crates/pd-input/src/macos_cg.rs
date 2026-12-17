@@ -13,6 +13,20 @@ struct CGPoint {
     y: f64,
 }
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+struct CGSize {
+    width: f64,
+    height: f64,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+struct CGRect {
+    origin: CGPoint,
+    size: CGSize,
+}
+
 const K_CG_HID_EVENT_TAP: u32 = 0;
 const K_CG_EVENT_LEFT_MOUSE_DOWN: u32 = 1;
 const K_CG_EVENT_LEFT_MOUSE_UP: u32 = 2;
@@ -20,6 +34,7 @@ const K_CG_EVENT_RIGHT_MOUSE_DOWN: u32 = 3;
 const K_CG_EVENT_RIGHT_MOUSE_UP: u32 = 4;
 const K_CG_EVENT_MOUSE_MOVED: u32 = 5;
 const K_CG_EVENT_LEFT_MOUSE_DRAGGED: u32 = 6;
+const K_CG_EVENT_RIGHT_MOUSE_DRAGGED: u32 = 7;
 const K_CG_EVENT_OTHER_MOUSE_DOWN: u32 = 25;
 const K_CG_EVENT_OTHER_MOUSE_UP: u32 = 26;
 const K_CG_SCROLL_EVENT_UNIT_PIXEL: u32 = 0;
@@ -58,8 +73,7 @@ extern "C" {
     );
     fn CGEventPost(tap: u32, event: *const c_void);
     fn CGMainDisplayID() -> u32;
-    fn CGDisplayPixelsWide(display: u32) -> usize;
-    fn CGDisplayPixelsHigh(display: u32) -> usize;
+    fn CGDisplayBounds(display: u32) -> CGRect;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -73,6 +87,7 @@ pub fn has_accessibility_permission() -> bool {
 
 pub struct MacOsCgInjector {
     left_down: bool,
+    right_down: bool,
 }
 
 impl MacOsCgInjector {
@@ -82,7 +97,35 @@ impl MacOsCgInjector {
                 "macOS Accessibility permission not granted".into(),
             ));
         }
-        Ok(Self { left_down: false })
+        Ok(Self {
+            left_down: false,
+            right_down: false,
+        })
+    }
+
+    fn move_event_kind(&self) -> u32 {
+        if self.left_down {
+            K_CG_EVENT_LEFT_MOUSE_DRAGGED
+        } else if self.right_down {
+            K_CG_EVENT_RIGHT_MOUSE_DRAGGED
+        } else {
+            K_CG_EVENT_MOUSE_MOVED
+        }
+    }
+
+    fn resolve_display_bounds(monitor_id: Option<&str>) -> CGRect {
+        unsafe {
+            let parsed_id = monitor_id
+                .and_then(|s| s.strip_prefix("cg-"))
+                .and_then(|id| id.parse::<u32>().ok());
+            let did = parsed_id.unwrap_or_else(|| CGMainDisplayID());
+            let bounds = CGDisplayBounds(did);
+            if bounds.size.width > 0.0 && bounds.size.height > 0.0 {
+                bounds
+            } else {
+                CGDisplayBounds(CGMainDisplayID())
+            }
+        }
     }
 
     fn current_cursor_pos() -> CGPoint {
@@ -112,28 +155,22 @@ impl InputInjector for MacOsCgInjector {
                         x: (cur.x + *dx as f64).max(0.0),
                         y: (cur.y + *dy as f64).max(0.0),
                     };
-                    let kind = if self.left_down {
-                        K_CG_EVENT_LEFT_MOUSE_DRAGGED
-                    } else {
-                        K_CG_EVENT_MOUSE_MOVED
-                    };
-                    let ev = CGEventCreateMouseEvent(std::ptr::null(), kind, next, 0);
+                    let ev = CGEventCreateMouseEvent(std::ptr::null(), self.move_event_kind(), next, 0);
                     if !ev.is_null() {
                         CGEventPost(K_CG_HID_EVENT_TAP, ev);
                         CFRelease(ev);
                     }
                 }
-                InputMessage::PointerAbs { x, y, .. } => {
-                    let main_id = CGMainDisplayID();
-                    let w = CGDisplayPixelsWide(main_id) as f64;
-                    let h = CGDisplayPixelsHigh(main_id) as f64;
+                InputMessage::PointerAbs { x, y, monitor_id } => {
+                    // CGEvent uses logical Cocoa point bounds, not Retina physical pixels.
+                    let bounds = Self::resolve_display_bounds(monitor_id.as_deref());
                     let next = CGPoint {
-                        x: (x.clamp(0.0, 1.0) as f64) * w,
-                        y: (y.clamp(0.0, 1.0) as f64) * h,
+                        x: bounds.origin.x + (x.clamp(0.0, 1.0) as f64) * bounds.size.width,
+                        y: bounds.origin.y + (y.clamp(0.0, 1.0) as f64) * bounds.size.height,
                     };
                     let ev = CGEventCreateMouseEvent(
                         std::ptr::null(),
-                        K_CG_EVENT_MOUSE_MOVED,
+                        self.move_event_kind(),
                         next,
                         0,
                     );
@@ -146,6 +183,8 @@ impl InputInjector for MacOsCgInjector {
                     let cur = Self::current_cursor_pos();
                     if *button == MouseButtonKind::Left {
                         self.left_down = *down;
+                    } else if *button == MouseButtonKind::Right {
+                        self.right_down = *down;
                     }
                     let (ev_type, btn_num) = match (button, *down) {
                         (MouseButtonKind::Left, true) => (K_CG_EVENT_LEFT_MOUSE_DOWN, 0),

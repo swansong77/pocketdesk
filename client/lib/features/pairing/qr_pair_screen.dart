@@ -104,6 +104,7 @@ class _QrPairScreenState extends State<QrPairScreen> {
         title: const Text('Paste Pairing JSON'),
         content: TextField(
           controller: ctrl,
+          autofocus: true,
           maxLines: 5,
           decoration: const InputDecoration(
             hintText: '{"v":1,"host_id":...}',
@@ -260,13 +261,25 @@ class _QrPairScreenState extends State<QrPairScreen> {
             Align(
               alignment: Alignment.bottomCenter,
               child: Container(
-                margin: const EdgeInsets.all(16),
+                margin: const EdgeInsets.fromLTRB(16, 16, 16, 76),
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
                   color: Colors.red.shade900.withValues(alpha: 0.92),
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: Text(_error!),
+              ),
+            ),
+          if (!_busy)
+            Align(
+              alignment: Alignment.bottomCenter,
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: FilledButton.icon(
+                  onPressed: _openManualJsonDialog,
+                  icon: const Icon(Icons.paste_rounded, size: 18),
+                  label: const Text('Paste Host Pairing JSON'),
+                ),
               ),
             ),
         ],

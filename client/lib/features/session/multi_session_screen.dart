@@ -1,4 +1,3 @@
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -6,6 +5,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import '../../app/theme.dart';
 import '../../core/input/keyboard_bridge.dart';
 import '../../core/input/modifier_state.dart';
+import '../../core/input/remote_pointer_helper.dart';
 import '../../core/input/trackpad_controller.dart';
 import '../../core/protocol/identity_store.dart';
 import '../../core/protocol/models.dart';
@@ -31,6 +31,8 @@ class MultiSessionScreen extends StatefulWidget {
 class _MultiSessionScreenState extends State<MultiSessionScreen> {
   late final SplitScreenCoordinator _coord;
   final Map<String, PocketDeskSession> _sessions = {};
+  final Map<String, TrackpadController> _trackpads = {};
+  final Map<String, RemotePointerDispatcher> _dispatchers = {};
   final Map<String, String> _statuses = {};
   final StickyModifierController _modifiers = StickyModifierController();
   final FocusNode _keyboardFocus = FocusNode();
@@ -431,7 +433,14 @@ class _MultiSessionScreenState extends State<MultiSessionScreen> {
     final pane = _coord.panes[index];
     final session = _sessions[pane.paneId]!;
     final isFocused = _coord.focusedIndex == index;
-    final trackpad = TrackpadController(emit: session.sendInput);
+    final trackpad = _trackpads.putIfAbsent(
+      pane.paneId,
+      () => TrackpadController(emit: session.sendInput),
+    );
+    final dispatcher = _dispatchers.putIfAbsent(
+      pane.paneId,
+      () => RemotePointerDispatcher(),
+    );
 
     return GestureDetector(
       onTapDown: (_) {
@@ -452,49 +461,79 @@ class _MultiSessionScreenState extends State<MultiSessionScreen> {
         child: Stack(
           children: [
             Positioned.fill(
-              child: Listener(
-                behavior: HitTestBehavior.opaque,
-                onPointerSignal: (s) {
-                  if (s is PointerScrollEvent) {
-                    session.sendInput({
-                      'type': 'scroll',
-                      'dx': -s.scrollDelta.dx * 0.04,
-                      'dy': -s.scrollDelta.dy * 0.04,
-                    });
-                  }
-                },
-                onPointerDown: (e) {
-                  if (!isFocused) {
-                    setState(() {
-                      _coord.focusPane(index,
-                          onQualityUpdate: _sendQualityToPane);
-                    });
-                  }
-                  if (_inputMode == PointerInputMode.trackpad) {
-                    trackpad.onPointerDown(e.pointer, e.localPosition);
-                  }
-                },
-                onPointerMove: (e) {
-                  if (_inputMode == PointerInputMode.trackpad) {
-                    trackpad.onPointerMove(e.pointer, e.localPosition);
-                  }
-                },
-                onPointerUp: (e) {
-                  if (_inputMode == PointerInputMode.trackpad) {
-                    trackpad.onPointerUp(e.pointer);
-                  }
-                },
-                onPointerCancel: (e) => trackpad.onPointerCancel(e.pointer),
-                child: Center(
-                  child: AspectRatio(
-                    aspectRatio: 16 / 9,
-                    child: RTCVideoView(
-                      session.renderer,
-                      objectFit:
-                          RTCVideoViewObjectFit.RTCVideoViewObjectFitContain,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final paneSize = constraints.biggest;
+                  return MouseRegion(
+                    cursor: SystemMouseCursors.precise,
+                    child: Listener(
+                      behavior: HitTestBehavior.opaque,
+                      onPointerSignal: (s) =>
+                          dispatcher.handleSignal(s, emit: session.sendInput),
+                      onPointerHover: (e) {
+                        if (!isFocused) return;
+                        dispatcher.handleHover(
+                          e,
+                          viewportSize: paneSize,
+                          videoAspectRatio: 16 / 9,
+                          alignment: Alignment.center,
+                          monitorId: null,
+                          emit: session.sendInput,
+                        );
+                      },
+                      onPointerDown: (e) {
+                        if (!isFocused) {
+                          setState(() {
+                            _coord.focusPane(index,
+                                onQualityUpdate: _sendQualityToPane);
+                          });
+                        }
+                        dispatcher.handleDown(
+                          e,
+                          inputMode: _inputMode,
+                          trackpad: trackpad,
+                          viewportSize: paneSize,
+                          videoAspectRatio: 16 / 9,
+                          alignment: Alignment.center,
+                          monitorId: null,
+                          emit: session.sendInput,
+                        );
+                      },
+                      onPointerMove: (e) => dispatcher.handleMove(
+                        e,
+                        inputMode: _inputMode,
+                        trackpad: trackpad,
+                        viewportSize: paneSize,
+                        videoAspectRatio: 16 / 9,
+                        alignment: Alignment.center,
+                        monitorId: null,
+                        emit: session.sendInput,
+                      ),
+                      onPointerUp: (e) => dispatcher.handleUp(
+                        e,
+                        inputMode: _inputMode,
+                        trackpad: trackpad,
+                        emit: session.sendInput,
+                      ),
+                      onPointerCancel: (e) => dispatcher.handleCancel(
+                        e,
+                        inputMode: _inputMode,
+                        trackpad: trackpad,
+                        emit: session.sendInput,
+                      ),
+                      child: Center(
+                        child: AspectRatio(
+                          aspectRatio: 16 / 9,
+                          child: RTCVideoView(
+                            session.renderer,
+                            objectFit:
+                                RTCVideoViewObjectFit.RTCVideoViewObjectFitContain,
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
-                ),
+                  );
+                },
               ),
             ),
             Positioned(
