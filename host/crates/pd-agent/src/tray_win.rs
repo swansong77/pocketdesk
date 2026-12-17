@@ -21,12 +21,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW, LoadIconW,
     MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SetForegroundWindow, ShowWindow,
     TrackPopupMenu, TranslateMessage, BS_PUSHBUTTON, CW_USEDEFAULT, HICON, ICONINFO,
-    IDI_APPLICATION, MB_ICONINFORMATION, MB_OK, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG,
-    SW_HIDE, SW_SHOWNORMAL, TPM_BOTTOMALIGN, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_COMMAND,
-    WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_PAINT, WM_RBUTTONUP, WNDCLASSEXW, WS_CHILD,
-    WS_OVERLAPPED, WS_CAPTION, WS_MINIMIZEBOX, WS_SYSMENU, WS_VISIBLE,
+    IDI_APPLICATION, MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING,
+    MF_UNCHECKED, MSG, SW_HIDE, SW_SHOWNORMAL, TPM_BOTTOMALIGN, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE,
+    WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_PAINT, WM_RBUTTONUP, WNDCLASSEXW,
+    WS_CAPTION, WS_CHILD, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_VISIBLE,
 };
 
+use crate::autostart;
 use crate::ui_assets;
 
 const WM_TRAY_ICON: u32 = WM_APP + 1;
@@ -34,6 +35,7 @@ const IDM_SHOW_QR: usize = 1001;
 const IDM_COPY_QR: usize = 1002;
 const IDM_SETUP_CHECK: usize = 1003;
 const IDM_EXIT: usize = 1004;
+const IDM_TOGGLE_AUTOSTART: usize = 1005;
 const IDC_BTN_COPY: usize = 2001;
 const IDC_BTN_REFRESH: usize = 2002;
 
@@ -44,6 +46,7 @@ pub struct TrayCallbacks {
     pub tailscale_summary: String,
     pub generate_qr: Box<dyn Fn() -> Result<String> + Send + Sync>,
     pub setup_summary: String,
+    pub show_qr_on_start: bool,
     pub shutdown_tx: Arc<tokio::sync::Notify>,
 }
 
@@ -276,7 +279,9 @@ pub fn run_windows_tray(cb: TrayCallbacks) -> Result<()> {
         );
 
         let _ = Shell_NotifyIconW(NIM_ADD, &nid);
-        show_qr_window();
+        if cb.show_qr_on_start {
+            show_qr_window();
+        }
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -320,6 +325,17 @@ unsafe extern "system" fn tray_wnd_proc(
                     let _ = AppendMenuW(hmenu, MF_STRING, IDM_SHOW_QR, w!("Show Pairing QR Code..."));
                     let _ = AppendMenuW(hmenu, MF_STRING, IDM_COPY_QR, w!("Copy Pairing JSON"));
                     let _ = AppendMenuW(hmenu, MF_STRING, IDM_SETUP_CHECK, w!("Setup & Encoder Check"));
+                    let autostart_flag = if autostart::status().enabled {
+                        MF_STRING | MF_CHECKED
+                    } else {
+                        MF_STRING | MF_UNCHECKED
+                    };
+                    let _ = AppendMenuW(
+                        hmenu,
+                        autostart_flag,
+                        IDM_TOGGLE_AUTOSTART,
+                        w!("Start Automatically on Restart"),
+                    );
                     let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
                     let _ = AppendMenuW(hmenu, MF_STRING, IDM_EXIT, w!("Exit PocketDesk"));
 
@@ -356,6 +372,21 @@ unsafe extern "system" fn tray_wnd_proc(
                         w!("PocketDesk Setup Check"),
                         MB_OK | MB_ICONINFORMATION,
                     );
+                }
+                IDM_TOGGLE_AUTOSTART => {
+                    let port = WIN_STATE
+                        .get()
+                        .map(|m| m.lock().expect("lock").port)
+                        .unwrap_or(47989);
+                    if let Err(err) = autostart::toggle_from_tray(port) {
+                        let wide = to_wide_null(&format!("Failed to update auto-start: {err}"));
+                        MessageBoxW(
+                            hwnd,
+                            PCWSTR(wide.as_ptr()),
+                            w!("PocketDesk Auto-Start"),
+                            MB_OK | MB_ICONINFORMATION,
+                        );
+                    }
                 }
                 IDM_EXIT => PostQuitMessage(0),
                 _ => {}

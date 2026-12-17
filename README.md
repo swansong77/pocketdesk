@@ -60,7 +60,7 @@ pocketdesk/
 
 ### Option A: One-Stop Setup Tools (Host, Client, Tailscale, Firewall & Diagnostics)
 
-Each one-stop setup script installs/checks **official Tailscale**, installs **PocketDesk Host (`pd-agent`)** and/or **Desktop Client**, configures firewall/`/dev/uinput` permissions, and runs diagnostics (`--doctor`):
+Each one-stop setup script installs/checks **official Tailscale**, installs **PocketDesk Host (`pd-agent`)** and/or **Desktop Client**, configures firewall/`/dev/uinput` permissions, enables **host auto-start after server/PC reboot** (also toggleable via `pd-agent --enable-autostart` / `--disable-autostart` or the native Menu Bar / System Tray menu), and runs diagnostics (`--doctor`):
 
 **Windows 10/11 (PowerShell — Host, Client, or Both + Tailscale):**
 ```powershell

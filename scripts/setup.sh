@@ -13,7 +13,9 @@ set -euo pipefail
 #   --with-tailscale                        Install & sign into official Tailscale (default)
 #   --no-tailscale                          Skip Tailscale setup (LAN-only)
 #   --firewall                              Configure local firewall rule for 47989/TCP (Linux ufw/firewalld)
-#   --service                               Install & start background WoL proxy / headless service
+#   --autostart                             Enable auto-start on boot/restart (default for host/both/proxy)
+#   --no-autostart                          Skip configuring automatic startup after reboot
+#   --service                               Alias for --autostart (also used for headless WoL proxy service)
 #   --android                               Download Android APK (and adb install if device connected)
 #   --ios                                   Download unsigned iOS IPA for AltStore / Sideloadly
 #   --from-source                           Build binaries from source instead of GitHub Releases
@@ -31,6 +33,7 @@ ROLE=""
 WITH_TAILSCALE=1
 CONFIGURE_FIREWALL=0
 INSTALL_SERVICE=0
+AUTOSTART=""
 GET_ANDROID=0
 GET_IOS=0
 FROM_SOURCE=0
@@ -57,7 +60,9 @@ while [[ $# -gt 0 ]]; do
     --with-tailscale)  WITH_TAILSCALE=1; shift ;;
     --no-tailscale)    WITH_TAILSCALE=0; shift ;;
     --firewall)        CONFIGURE_FIREWALL=1; shift ;;
-    --service)         INSTALL_SERVICE=1; shift ;;
+    --autostart)       AUTOSTART=1; INSTALL_SERVICE=1; shift ;;
+    --no-autostart)    AUTOSTART=0; INSTALL_SERVICE=0; shift ;;
+    --service)         INSTALL_SERVICE=1; AUTOSTART=1; shift ;;
     --android)         GET_ANDROID=1; shift ;;
     --ios)             GET_IOS=1; shift ;;
     --from-source)     FROM_SOURCE=1; shift ;;
@@ -353,40 +358,61 @@ configure_linux_firewall_and_uinput() {
 }
 
 install_host_service() {
+  local mode_args=("--serve" "--port" "47989")
+  if [[ "$ROLE" == "proxy" ]]; then
+    mode_args=("--headless-proxy" "--port" "47989")
+  elif [[ "$OS_RAW" == "Darwin" ]]; then
+    mode_args=("--tray" "--background" "--port" "47989")
+  fi
+
   if [[ "$OS_RAW" == "Linux" ]] && command -v systemctl >/dev/null 2>&1; then
     local unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
     mkdir -p "$unit_dir"
-    local mode_flag="--headless-proxy"
-    if [[ "$ROLE" != "proxy" ]]; then
-      mode_flag="--serve"
-    fi
     cat > "$unit_dir/pocketdesk-host.service" <<EOF
 [Unit]
-Description=PocketDesk Host Agent ($mode_flag)
+Description=PocketDesk Host Agent (${mode_args[0]})
 After=network-online.target
+Wants=network-online.target
 
 [Service]
-ExecStart=$PREFIX/pd-agent $mode_flag --port 47989
-Restart=on-failure
+ExecStart=$PREFIX/pd-agent ${mode_args[*]}
+Restart=always
 RestartSec=3
 
 [Install]
 WantedBy=default.target
 EOF
-    systemctl --user daemon-reload
-    systemctl --user enable --now pocketdesk-host.service
-    ok "Installed & started systemd user service: pocketdesk-host.service ($mode_flag)"
+    if systemctl --user daemon-reload >/dev/null 2>&1; then
+      if [[ "$START_HOST" -eq 0 ]]; then
+        systemctl --user enable --now pocketdesk-host.service
+      else
+        systemctl --user enable pocketdesk-host.service
+      fi
+      if command -v loginctl >/dev/null 2>&1; then
+        loginctl enable-linger "$USER" >/dev/null 2>&1 || true
+      fi
+      ok "Auto-start enabled: systemd user service pocketdesk-host.service (${mode_args[0]})"
+    else
+      warn "systemd --user is unavailable; falling back to XDG autostart."
+      "$PREFIX/pd-agent" --enable-autostart || true
+    fi
   elif [[ "$OS_RAW" == "Darwin" ]]; then
     local plist="$HOME/Library/LaunchAgents/dev.pocketdesk.agent.plist"
-    local mode_flag="--headless-proxy"
-    if [[ "$ROLE" != "proxy" ]]; then
-      mode_flag="--serve"
-    fi
+    local log_dir="$HOME/Library/Logs/PocketDesk"
     local agent_bin="$PREFIX/pd-agent"
     if [[ -x "$APPS_DIR/PocketDesk Host.app/Contents/MacOS/pd-agent" ]]; then
       agent_bin="$APPS_DIR/PocketDesk Host.app/Contents/MacOS/pd-agent"
     fi
-    mkdir -p "$HOME/Library/LaunchAgents"
+    mkdir -p "$HOME/Library/LaunchAgents" "$log_dir"
+    local prog_xml=""
+    prog_xml="    <string>$agent_bin</string>"$'\n'
+    for a in "${mode_args[@]}"; do
+      prog_xml+="    <string>$a</string>"$'\n'
+    done
+    local process_type_xml=""
+    if [[ "$ROLE" != "proxy" ]]; then
+      process_type_xml=$'  <key>ProcessType</key>\n  <string>Interactive</string>\n'
+    fi
     cat > "$plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -395,19 +421,22 @@ EOF
   <key>Label</key><string>dev.pocketdesk.agent</string>
   <key>ProgramArguments</key>
   <array>
-    <string>$agent_bin</string>
-    <string>$mode_flag</string>
-    <string>--port</string>
-    <string>47989</string>
-  </array>
+${prog_xml}  </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
+${process_type_xml}  <key>StandardOutPath</key><string>$log_dir/pocketdesk-host.stdout.log</string>
+  <key>StandardErrorPath</key><string>$log_dir/pocketdesk-host.stderr.log</string>
 </dict>
 </plist>
 EOF
-    launchctl unload "$plist" >/dev/null 2>&1 || true
-    launchctl load "$plist"
-    ok "Installed & loaded LaunchAgent: $plist ($mode_flag)"
+    local uid
+    uid="$(id -u)"
+    launchctl enable "gui/$uid/dev.pocketdesk.agent" >/dev/null 2>&1 || true
+    if [[ "$START_HOST" -eq 0 ]]; then
+      launchctl bootout "gui/$uid" "$plist" >/dev/null 2>&1 || launchctl unload "$plist" >/dev/null 2>&1 || true
+      launchctl bootstrap "gui/$uid" "$plist" >/dev/null 2>&1 || launchctl load -w "$plist" >/dev/null 2>&1 || true
+    fi
+    ok "Auto-start enabled on login/restart: $plist (${mode_args[*]})"
   fi
 }
 
@@ -434,8 +463,8 @@ wrap_macos_host_app() {
   <key>CFBundleIdentifier</key><string>dev.pocketdesk.host</string>
   <key>CFBundleName</key><string>PocketDesk Host</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.7</string>
-  <key>CFBundleVersion</key><string>8</string>
+  <key>CFBundleShortVersionString</key><string>0.1.8</string>
+  <key>CFBundleVersion</key><string>9</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSScreenCaptureUsageDescription</key><string>PocketDesk Host captures your Mac screen to stream directly to your paired devices.</string>
   <key>NSLocalNetworkUsageDescription</key><string>PocketDesk Host advertises and accepts direct LAN connections from your paired devices.</string>
@@ -528,7 +557,9 @@ install_host() {
 
   wrap_macos_host_app
   configure_linux_firewall_and_uinput
-  if [[ "$INSTALL_SERVICE" -eq 1 ]]; then
+  if [[ "$AUTOSTART" == "1" || "$INSTALL_SERVICE" -eq 1 ]]; then
+    install_host_service
+  elif [[ "$AUTOSTART" != "0" ]] && confirm "Auto-start PocketDesk Host automatically after restarting this computer?"; then
     install_host_service
   fi
   guide_macos_permissions

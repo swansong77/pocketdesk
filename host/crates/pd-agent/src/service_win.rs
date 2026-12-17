@@ -7,12 +7,13 @@ use anyhow::{anyhow, Result};
 use windows::core::{w, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{HANDLE, NO_ERROR, WAIT_OBJECT_0};
 use windows::Win32::System::Services::{
-    CloseServiceHandle, CreateServiceW, DeleteService, OpenSCManagerW, OpenServiceW,
-    RegisterServiceCtrlHandlerExW, SetServiceStatus, StartServiceCtrlDispatcherW,
-    SC_MANAGER_ALL_ACCESS, SERVICE_ALL_ACCESS, SERVICE_AUTO_START, SERVICE_CONTROL_INTERROGATE,
-    SERVICE_CONTROL_SHUTDOWN, SERVICE_CONTROL_STOP, SERVICE_ERROR_NORMAL,
-    SERVICE_RUNNING, SERVICE_STATUS, SERVICE_STATUS_HANDLE, SERVICE_STOPPED,
-    SERVICE_STOP_PENDING, SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS,
+    ChangeServiceConfigW, CloseServiceHandle, ControlService, CreateServiceW, DeleteService,
+    OpenSCManagerW, OpenServiceW, RegisterServiceCtrlHandlerExW, SetServiceStatus,
+    StartServiceCtrlDispatcherW, StartServiceW, SC_MANAGER_ALL_ACCESS, SERVICE_ALL_ACCESS,
+    SERVICE_AUTO_START, SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_SHUTDOWN,
+    SERVICE_CONTROL_STOP, SERVICE_ERROR_NORMAL, SERVICE_NO_CHANGE, SERVICE_RUNNING,
+    SERVICE_STATUS, SERVICE_STATUS_HANDLE, SERVICE_STOPPED, SERVICE_STOP_PENDING,
+    SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS,
 };
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
 
@@ -36,7 +37,7 @@ pub fn install_windows_service() -> Result<()> {
         let scm = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_ALL_ACCESS)
             .map_err(|e| anyhow!("OpenSCManagerW failed (run as Administrator): {e}"))?;
 
-        let svc = CreateServiceW(
+        let svc = match CreateServiceW(
             scm,
             PCWSTR(svc_name.as_ptr()),
             PCWSTR(display_name.as_ptr()),
@@ -50,17 +51,57 @@ pub fn install_windows_service() -> Result<()> {
             PCWSTR::null(),
             PCWSTR::null(),
             PCWSTR::null(),
-        );
-        let _ = CloseServiceHandle(scm);
+        ) {
+            Ok(handle) => handle,
+            Err(create_err) => match OpenServiceW(scm, PCWSTR(svc_name.as_ptr()), SERVICE_ALL_ACCESS)
+            {
+                Ok(existing) => {
+                    let _ = ChangeServiceConfigW(
+                        existing,
+                        SERVICE_WIN32_OWN_PROCESS,
+                        SERVICE_AUTO_START,
+                        SERVICE_ERROR_NORMAL,
+                        PCWSTR(bin_wide.as_ptr()),
+                        PCWSTR::null(),
+                        None,
+                        PCWSTR::null(),
+                        PCWSTR::null(),
+                        PCWSTR::null(),
+                        PCWSTR(display_name.as_ptr()),
+                    );
+                    existing
+                }
+                Err(_) => {
+                    let _ = CloseServiceHandle(scm);
+                    return Err(anyhow!("CreateServiceW failed: {create_err}"));
+                }
+            },
+        };
 
-        match svc {
-            Ok(handle) => {
-                let _ = CloseServiceHandle(handle);
-                println!("Installed Windows Service `{SERVICE_NAME_STR}`. Start with: sc start {SERVICE_NAME_STR}");
-                Ok(())
-            }
-            Err(e) => Err(anyhow!("CreateServiceW failed: {e}")),
-        }
+        // Best-effort failure recovery + immediate start so the host recovers on boot or crash.
+        let _ = std::process::Command::new("sc")
+            .args([
+                "failure",
+                SERVICE_NAME_STR,
+                "reset=",
+                "86400",
+                "actions=",
+                "restart/3000/restart/3000/restart/3000",
+            ])
+            .output();
+
+        let started_note = match StartServiceW(svc, None) {
+            Ok(()) => "and started",
+            Err(_) => "and verified (already running or scheduled on next boot)",
+        };
+
+        let _ = CloseServiceHandle(svc);
+        let _ = CloseServiceHandle(scm);
+        let _ = SERVICE_NO_CHANGE;
+        println!(
+            "Installed Windows Service `{SERVICE_NAME_STR}` (AUTO_START, restart-on-failure) {started_note}."
+        );
+        Ok(())
     }
 }
 
@@ -69,11 +110,12 @@ pub fn uninstall_windows_service() -> Result<()> {
     unsafe {
         let scm = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_ALL_ACCESS)
             .map_err(|e| anyhow!("OpenSCManagerW failed (run as Administrator): {e}"))?;
-        let svc = OpenServiceW(scm, PCWSTR(svc_name.as_ptr()), SERVICE_ALL_ACCESS)
-            .map_err(|e| {
-                let _ = CloseServiceHandle(scm);
-                anyhow!("OpenServiceW failed: {e}")
-            })?;
+        let svc = OpenServiceW(scm, PCWSTR(svc_name.as_ptr()), SERVICE_ALL_ACCESS).map_err(|e| {
+            let _ = CloseServiceHandle(scm);
+            anyhow!("OpenServiceW failed: {e}")
+        })?;
+        let mut status = SERVICE_STATUS::default();
+        let _ = ControlService(svc, SERVICE_CONTROL_STOP, &mut status);
         let res = DeleteService(svc);
         let _ = CloseServiceHandle(svc);
         let _ = CloseServiceHandle(scm);

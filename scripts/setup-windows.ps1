@@ -15,6 +15,8 @@ param(
     [switch]$SkipTailscale,
     [switch]$ConfigureFirewall,
     [switch]$Tray,
+    [switch]$AutoStart,
+    [switch]$NoAutoStart,
     [switch]$InstallService,
     [switch]$StartServe,
     [switch]$FromSource,
@@ -251,6 +253,22 @@ function Install-PocketDeskHost {
         }
     }
 
+    if (-not $NoAutoStart) {
+        $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        if ($AutoStart -or $InstallService -or (Confirm-Action "Auto-start PocketDesk Host automatically after restarting this PC?")) {
+            $autoArgs = @("--enable-autostart")
+            if ($ChosenRole -eq "Proxy") { $autoArgs += "--headless-proxy" }
+            & $ExePath @autoArgs
+            Write-Ok "Enabled auto-start on login/restart."
+
+            if ($InstallService -or $isAdmin) {
+                & $ExePath --install-service
+            } else {
+                Write-Warn "Running without Administrator: installed per-user auto-start. For pre-login boot / Lock Screen / UAC support, run as Admin: pd-agent --install-service"
+            }
+        }
+    }
+
     Write-Step "Running host setup diagnostics..."
     & $ExePath --setup-check
 }
@@ -374,9 +392,7 @@ if ($Android) {
 
 Invoke-Doctor
 
-if ($InstallService) {
-    & $ExePath --install-service
-} elseif ($Tray) {
+if ($Tray) {
     Start-Process -FilePath $ExePath -ArgumentList "--tray"
 } elseif ($StartServe) {
     if ($ChosenRole -eq "Proxy") {
@@ -389,6 +405,7 @@ if ($InstallService) {
     if ($ChosenRole -in @("Host", "Both")) {
         Write-Host "  * Start hosting + QR:      pd-agent --setup-check --serve --print-qr"
         Write-Host "  * Start Windows Tray UI:   pd-agent --tray"
+        Write-Host "  * Auto-start on restart:   pd-agent --enable-autostart (or --install-service as Admin)"
     } elseif ($ChosenRole -eq "Proxy") {
         Write-Host "  * Start WoL Proxy + QR:    pd-agent --headless-proxy --port 47989 --print-qr"
     }

@@ -24,7 +24,7 @@ Start the host and display your pairing QR code:
 ```powershell
 pd-agent --setup-check --serve --print-qr
 ```
-- **Daily background use:** `pd-agent --tray` (system tray app) or `pd-agent --install-service` (run as Admin to control UAC & lock screen).
+- **Daily background & reboot auto-start:** `pd-agent --tray` (toggle **Start Automatically on Restart** right from the tray menu), `pd-agent --enable-autostart`, or `pd-agent --install-service` (run as Admin to control UAC & lock screen and start before login).
 - **Firewall & Tailscale:** `setup-windows.ps1` offers to install official Tailscale via `winget`, check `tailscale status --json`, and open `47989/TCP` in Windows Firewall.
 - Full details: [Windows Host Setup](setup/windows.md)
 
@@ -47,6 +47,7 @@ curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/
 pd-agent --setup-check --serve --print-qr
 ```
 - `setup.sh` checks/installs Tailscale (`tailscaled`), sets up `/dev/uinput` (`input` group + udev rule), opens `47989/tcp` on `ufw`/`firewalld`, and installs the desktop client launcher.
+- `setup.sh` configures host auto-start on reboot by default (`LaunchAgent` on macOS, `systemd --user` + `loginctl enable-linger` on Linux; pass `--no-autostart` to opt out, or toggle **Start Automatically on Restart** from the Menu Bar / Dock).
 - Full details: [Linux Host Setup](setup/linux.md)
 
 ---

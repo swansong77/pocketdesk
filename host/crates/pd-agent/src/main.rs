@@ -2,6 +2,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+mod autostart;
 mod ui_assets;
 
 #[cfg(target_os = "macos")]
@@ -73,6 +74,22 @@ struct Cli {
     /// Launch with native Menu Bar / System Tray UI and Pairing QR window
     #[arg(long)]
     tray: bool,
+
+    /// Start tray mode in the background without popping up the Pairing QR window at launch
+    #[arg(long)]
+    background: bool,
+
+    /// Enable automatic startup after server/PC reboot (LaunchAgent, systemd + linger, or Registry Run)
+    #[arg(long)]
+    enable_autostart: bool,
+
+    /// Disable automatic startup after server/PC reboot
+    #[arg(long)]
+    disable_autostart: bool,
+
+    /// Print whether host auto-start on restart is currently enabled
+    #[arg(long)]
+    autostart_status: bool,
 
     /// Export a 256x256 branded PocketDesk PNG icon to the given file path
     #[arg(long)]
@@ -153,6 +170,53 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
+    if cli.enable_autostart {
+        let st = autostart::enable(
+            &autostart::AutostartOptions {
+                port: cli.port,
+                headless_proxy: cli.headless_proxy,
+                background: true,
+            },
+            !cli.tray && !cli.serve,
+        )?;
+        println!(
+            "Auto-start enabled: {} ({})",
+            st.mechanism, st.location
+        );
+        #[cfg(target_os = "windows")]
+        println!(
+            "Tip: For pre-login boot / Lock Screen / UAC control on Windows servers, also run `pd-agent --install-service` as Administrator."
+        );
+        if !cli.setup_check && !cli.serve && !cli.print_qr && !cli.tray {
+            return Ok(());
+        }
+    }
+
+    if cli.disable_autostart {
+        autostart::disable(true)?;
+        println!("Auto-start disabled.");
+        if !cli.setup_check && !cli.serve && !cli.print_qr && !cli.tray && !cli.headless_proxy {
+            return Ok(());
+        }
+    }
+
+    if cli.autostart_status {
+        let st = autostart::status();
+        println!(
+            "Auto-start: {} ({}{})",
+            if st.enabled { "ENABLED" } else { "DISABLED" },
+            st.mechanism,
+            if st.location.is_empty() {
+                String::new()
+            } else {
+                format!(" @ {}", st.location)
+            }
+        );
+        if !cli.setup_check && !cli.serve && !cli.print_qr && !cli.tray && !cli.headless_proxy {
+            return Ok(());
+        }
+    }
+
     if cli.request_permissions {
         println!("Requesting OS permissions...");
         let perms = request_host_permissions();
@@ -187,7 +251,10 @@ async fn main() -> Result<()> {
         && !cli.print_qr
         && !cli.setup_check
         && !cli.request_permissions
-        && !cli.tray;
+        && !cli.tray
+        && !cli.enable_autostart
+        && !cli.disable_autostart
+        && !cli.autostart_status;
     let use_tray = cli.tray || (no_action_flags && cfg!(any(target_os = "macos", target_os = "windows")));
 
     if use_tray {
@@ -246,6 +313,7 @@ async fn main() -> Result<()> {
                 tailscale_summary,
                 preferred_address,
                 generate_qr,
+                show_qr_on_start: !cli.background,
                 shutdown_tx: notify,
             });
         }
@@ -260,6 +328,7 @@ async fn main() -> Result<()> {
                 tailscale_summary,
                 generate_qr,
                 setup_summary,
+                show_qr_on_start: !cli.background,
                 shutdown_tx: notify,
             });
         }
@@ -327,6 +396,15 @@ fn format_guided_setup(name: &str, host_id: &Uuid) -> String {
     out.push_str("Video Encoders:\n");
     for enc in probe_available_encoders() {
         out.push_str(&format!("  [OK] {enc}\n"));
+    }
+    let auto = autostart::status();
+    if auto.enabled {
+        out.push_str(&format!(
+            "Auto-Start on Restart: [ENABLED] {} ({})\n",
+            auto.mechanism, auto.location
+        ));
+    } else {
+        out.push_str("Auto-Start on Restart: [DISABLED] Enable via `pd-agent --enable-autostart` or the Menu Bar / Tray menu\n");
     }
     out.push_str("Permissions & Setup Checks:\n");
     for perm in check_host_permissions() {

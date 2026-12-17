@@ -3,12 +3,13 @@ set -euo pipefail
 
 # PocketDesk Host Agent installer for macOS & Linux.
 # Usage:
-#   ./scripts/install-host.sh [--prefix /usr/local/bin] [--app-dir /Applications] [--proxy-service] [--skip-tests]
+#   ./scripts/install-host.sh [--prefix /usr/local/bin] [--app-dir /Applications] [--autostart] [--proxy-service] [--skip-tests]
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOST_DIR="$ROOT_DIR/host"
 PREFIX="/usr/local/bin"
 APP_DIR="${POCKETDESK_APPS_DIR:-/Applications}"
+INSTALL_AUTOSTART=0
 INSTALL_PROXY_SERVICE=0
 SKIP_TESTS=0
 CARGO_BIN="${CARGO_HOME:-$HOME/.cargo}/bin/cargo"
@@ -23,8 +24,13 @@ while [[ $# -gt 0 ]]; do
       APP_DIR="$2"
       shift 2
       ;;
+    --autostart)
+      INSTALL_AUTOSTART=1
+      shift
+      ;;
     --proxy-service)
       INSTALL_PROXY_SERVICE=1
+      INSTALL_AUTOSTART=1
       shift
       ;;
     --skip-tests)
@@ -94,8 +100,8 @@ if [[ "$OS_NAME" == "Darwin" ]]; then
   <key>CFBundleIdentifier</key><string>dev.pocketdesk.host</string>
   <key>CFBundleName</key><string>PocketDesk Host</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.7</string>
-  <key>CFBundleVersion</key><string>8</string>
+  <key>CFBundleShortVersionString</key><string>0.1.8</string>
+  <key>CFBundleVersion</key><string>9</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSScreenCaptureUsageDescription</key><string>PocketDesk Host captures your Mac screen to stream directly to your paired devices.</string>
   <key>NSLocalNetworkUsageDescription</key><string>PocketDesk Host advertises and accepts direct LAN connections from your paired devices.</string>
@@ -150,25 +156,12 @@ if [[ "$OS_NAME" == "Linux" ]]; then
     echo "  sudo udevadm control --reload-rules && sudo udevadm trigger"
   fi
 
-  if [[ "$INSTALL_PROXY_SERVICE" -eq 1 ]]; then
-    UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-    mkdir -p "$UNIT_DIR"
-    cat > "$UNIT_DIR/pocketdesk-wol-proxy.service" <<EOF
-[Unit]
-Description=PocketDesk Headless Tailscale WoL Proxy
-After=network-online.target
-
-[Service]
-ExecStart=$PREFIX/pd-agent --headless-proxy --port 47989
-Restart=on-failure
-RestartSec=3
-
-[Install]
-WantedBy=default.target
-EOF
-    systemctl --user daemon-reload
-    systemctl --user enable --now pocketdesk-wol-proxy.service
-    echo "==> Installed & started user systemd unit: pocketdesk-wol-proxy.service"
+  if [[ "$INSTALL_AUTOSTART" -eq 1 ]]; then
+    if [[ "$INSTALL_PROXY_SERVICE" -eq 1 ]]; then
+      "$PREFIX/pd-agent" --enable-autostart --headless-proxy
+    else
+      "$PREFIX/pd-agent" --enable-autostart
+    fi
   fi
 elif [[ "$OS_NAME" == "Darwin" ]]; then
   echo ""
@@ -177,33 +170,16 @@ elif [[ "$OS_NAME" == "Darwin" ]]; then
   echo "  2. Accessibility"
   echo "  3. Local Network"
   echo "  (Tip: run 'pd-agent --request-permissions' to trigger macOS prompts)"
-  if [[ "$INSTALL_PROXY_SERVICE" -eq 1 ]]; then
-    AGENT_PLIST="$HOME/Library/LaunchAgents/dev.pocketdesk.wol-proxy.plist"
-    mkdir -p "$HOME/Library/LaunchAgents"
-    cat > "$AGENT_PLIST" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>dev.pocketdesk.wol-proxy</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>$APP_BIN</string>
-    <string>--headless-proxy</string>
-    <string>--port</string>
-    <string>47989</string>
-  </array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-</dict>
-</plist>
-EOF
-    launchctl unload "$AGENT_PLIST" >/dev/null 2>&1 || true
-    launchctl load "$AGENT_PLIST"
-    echo "==> Installed & loaded LaunchAgent: $AGENT_PLIST"
+  if [[ "$INSTALL_AUTOSTART" -eq 1 ]]; then
+    if [[ "$INSTALL_PROXY_SERVICE" -eq 1 ]]; then
+      "$APP_BIN" --enable-autostart --headless-proxy
+    else
+      "$APP_BIN" --enable-autostart
+    fi
   fi
 fi
 
 echo ""
 echo "Installed: $PREFIX/pd-agent"
 echo "Quick start: pd-agent --serve --print-qr"
+echo "Auto-start on restart: pd-agent --enable-autostart"

@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use anyhow::Result;
 use pd_system::{check_host_permissions, request_host_permissions};
 
+use crate::autostart;
 use crate::ui_assets;
 
 type Id = *mut c_void;
@@ -55,6 +56,7 @@ pub struct MacTrayCallbacks {
     pub tailscale_summary: String,
     pub preferred_address: String,
     pub generate_qr: Box<dyn Fn() -> Result<String> + Send + Sync>,
+    pub show_qr_on_start: bool,
     pub shutdown_tx: Arc<tokio::sync::Notify>,
 }
 
@@ -71,6 +73,8 @@ struct MacTrayState {
     _status_item: Id,
     dock_menu: Id,
     perm_menu_item: Id,
+    autostart_menu_item: Id,
+    dock_autostart_item: Id,
     qr_window: Id,
     qr_image_view: Id,
 }
@@ -413,6 +417,29 @@ extern "C" fn on_open_screen_recording(_self: Id, _cmd: Sel, _sender: Id) {
         .spawn();
 }
 
+extern "C" fn on_toggle_autostart(_self: Id, _cmd: Sel, _sender: Id) {
+    if let Some(st_arc) = TRAY_STATE.get() {
+        let (port, item, dock_item) = {
+            let st = st_arc.lock().expect("tray state lock");
+            (st.port, st.autostart_menu_item, st.dock_autostart_item)
+        };
+        match autostart::toggle_from_tray(port) {
+            Ok(updated) => unsafe {
+                let state_val: isize = if updated.enabled { 1 } else { 0 };
+                if !item.is_null() {
+                    msg_void_isize(item, sel("setState:"), state_val);
+                }
+                if !dock_item.is_null() {
+                    msg_void_isize(dock_item, sel("setState:"), state_val);
+                }
+            },
+            Err(err) => {
+                tracing::error!("Failed to toggle macOS auto-start: {err}");
+            }
+        }
+    }
+}
+
 extern "C" fn on_quit(_self: Id, _cmd: Sel, _sender: Id) {
     if let Some(st_arc) = TRAY_STATE.get() {
         let st = st_arc.lock().expect("tray state lock");
@@ -458,6 +485,7 @@ unsafe fn register_objc_classes() {
         class_addMethod(target_cls, sel("onRequestPerms:"), on_request_perms as *const c_void, c_types_v.as_ptr());
         class_addMethod(target_cls, sel("onOpenAccessibility:"), on_open_accessibility as *const c_void, c_types_v.as_ptr());
         class_addMethod(target_cls, sel("onOpenScreenRecording:"), on_open_screen_recording as *const c_void, c_types_v.as_ptr());
+        class_addMethod(target_cls, sel("onToggleAutostart:"), on_toggle_autostart as *const c_void, c_types_v.as_ptr());
         class_addMethod(target_cls, sel("onQuit:"), on_quit as *const c_void, c_types_v.as_ptr());
         objc_registerClassPair(target_cls);
 
@@ -549,6 +577,17 @@ pub fn run_macos_tray(cb: MacTrayCallbacks) -> Result<()> {
         add_menu_item(menu, "Copy Host Address", Some("onCopyAddress:"), target);
 
         msg_void_id(menu, sel("addItem:"), msg0(cls("NSMenuItem"), sel("separatorItem")));
+        let autostart_enabled = autostart::status().enabled;
+        let autostart_item = add_menu_item(
+            menu,
+            "Start Automatically on Restart",
+            Some("onToggleAutostart:"),
+            target,
+        );
+        let _ = msg0(autostart_item, sel("retain"));
+        msg_void_isize(autostart_item, sel("setState:"), if autostart_enabled { 1 } else { 0 });
+
+        msg_void_id(menu, sel("addItem:"), msg0(cls("NSMenuItem"), sel("separatorItem")));
         add_menu_item(menu, "Request / Refresh Permissions…", Some("onRequestPerms:"), target);
         add_menu_item(menu, "Open Accessibility Settings…", Some("onOpenAccessibility:"), target);
         add_menu_item(menu, "Open Screen Recording Settings…", Some("onOpenScreenRecording:"), target);
@@ -573,6 +612,14 @@ pub fn run_macos_tray(cb: MacTrayCallbacks) -> Result<()> {
         let _ = msg0(dock_menu, sel("retain"));
         add_menu_item(dock_menu, "Show Pairing QR Code…", Some("onShowQr:"), target);
         add_menu_item(dock_menu, "Copy Pairing JSON", Some("onCopyQr:"), target);
+        let dock_autostart_item = add_menu_item(
+            dock_menu,
+            "Start Automatically on Restart",
+            Some("onToggleAutostart:"),
+            target,
+        );
+        let _ = msg0(dock_autostart_item, sel("retain"));
+        msg_void_isize(dock_autostart_item, sel("setState:"), if autostart_enabled { 1 } else { 0 });
         add_menu_item(dock_menu, "Open Accessibility Settings…", Some("onOpenAccessibility:"), target);
 
         let state_arc = Arc::new(Mutex::new(MacTrayState {
@@ -588,13 +635,15 @@ pub fn run_macos_tray(cb: MacTrayCallbacks) -> Result<()> {
             _status_item: status_item,
             dock_menu,
             perm_menu_item: perm_item,
+            autostart_menu_item: autostart_item,
+            dock_autostart_item,
             qr_window: std::ptr::null_mut(),
             qr_image_view: std::ptr::null_mut(),
         }));
         let _ = TRAY_STATE.set(Arc::clone(&state_arc));
 
         build_qr_window(&state_arc);
-        refresh_qr_image_and_show(true);
+        refresh_qr_image_and_show(cb.show_qr_on_start);
 
         let _ = msg0(app, sel("run"));
         let _ = msg0(pool, sel("drain"));
