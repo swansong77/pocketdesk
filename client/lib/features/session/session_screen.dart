@@ -121,6 +121,10 @@ class _SessionScreenState extends State<SessionScreen> {
       if (mounted) setState(() {});
     });
 
+    _session.renderer.onResize = () {
+      if (mounted) setState(() {});
+    };
+
     _session.statusStream.listen((s) {
       if (mounted) setState(() => _statusText = s);
     });
@@ -192,7 +196,14 @@ class _SessionScreenState extends State<SessionScreen> {
   }
 
   double get _activeAspectRatio {
-    final active = _monitors.where((m) => m.id == _activeMonitorId).firstOrNull;
+    final vw = _session.renderer.videoWidth;
+    final vh = _session.renderer.videoHeight;
+    if (vw > 0 && vh > 0) {
+      return vw / vh;
+    }
+    final active =
+        _monitors.where((m) => m.id == _activeMonitorId).firstOrNull ??
+            _monitors.firstOrNull;
     if (active != null && active.height > 0) {
       return active.width / active.height;
     }

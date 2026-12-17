@@ -176,6 +176,9 @@ class _MultiSessionScreenState extends State<MultiSessionScreen> {
     );
     _sessions[pane.paneId] = session;
     _statuses[pane.paneId] = 'Connecting...';
+    session.renderer.onResize = () {
+      if (mounted) setState(() {});
+    };
     session.statusStream.listen((s) {
       if (mounted) setState(() => _statuses[pane.paneId] = s);
     });
@@ -464,6 +467,9 @@ class _MultiSessionScreenState extends State<MultiSessionScreen> {
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final paneSize = constraints.biggest;
+                  final vw = session.renderer.videoWidth;
+                  final vh = session.renderer.videoHeight;
+                  final paneAspect = (vw > 0 && vh > 0) ? (vw / vh) : (16 / 9);
                   return MouseRegion(
                     cursor: SystemMouseCursors.precise,
                     child: Listener(
@@ -475,7 +481,7 @@ class _MultiSessionScreenState extends State<MultiSessionScreen> {
                         dispatcher.handleHover(
                           e,
                           viewportSize: paneSize,
-                          videoAspectRatio: 16 / 9,
+                          videoAspectRatio: paneAspect,
                           alignment: Alignment.center,
                           monitorId: null,
                           emit: session.sendInput,
@@ -493,7 +499,7 @@ class _MultiSessionScreenState extends State<MultiSessionScreen> {
                           inputMode: _inputMode,
                           trackpad: trackpad,
                           viewportSize: paneSize,
-                          videoAspectRatio: 16 / 9,
+                          videoAspectRatio: paneAspect,
                           alignment: Alignment.center,
                           monitorId: null,
                           emit: session.sendInput,
@@ -504,7 +510,7 @@ class _MultiSessionScreenState extends State<MultiSessionScreen> {
                         inputMode: _inputMode,
                         trackpad: trackpad,
                         viewportSize: paneSize,
-                        videoAspectRatio: 16 / 9,
+                        videoAspectRatio: paneAspect,
                         alignment: Alignment.center,
                         monitorId: null,
                         emit: session.sendInput,
@@ -523,7 +529,7 @@ class _MultiSessionScreenState extends State<MultiSessionScreen> {
                       ),
                       child: Center(
                         child: AspectRatio(
-                          aspectRatio: 16 / 9,
+                          aspectRatio: paneAspect,
                           child: RTCVideoView(
                             session.renderer,
                             objectFit:
