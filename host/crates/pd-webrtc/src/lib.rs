@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
 use bytes::Bytes;
-use pd_capture::ScreenCapturer;
+use pd_capture::{try_create_real_capturer, ScreenCapturer};
 use pd_encode::{create_default_encoder, EncoderConfig};
 use pd_input::InputInjector;
 use pd_protocol::{ControlMessage, InputMessage};
@@ -107,8 +107,13 @@ impl HostWebRtcSession {
         pc.on_peer_connection_state_change(Box::new(move |state: RTCPeerConnectionState| {
             let kf = Arc::clone(&kf_conn);
             Box::pin(async move {
-                if state == RTCPeerConnectionState::Connected {
+            if state == RTCPeerConnectionState::Connected {
                     *kf.lock().await = true;
+                    let kf_delayed = Arc::clone(&kf);
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(600)).await;
+                        *kf_delayed.lock().await = true;
+                    });
                 }
             })
         }));
@@ -281,6 +286,7 @@ impl HostWebRtcSession {
             .name("pd-capture-encode".into())
             .spawn(move || {
                 let mut encoder: Option<Box<dyn pd_encode::VideoEncoder>> = None;
+                let mut last_real_cap_retry = Instant::now();
                 while !shutdown_worker.load(std::sync::atomic::Ordering::Relaxed) {
                     if pc_worker.connection_state() != RTCPeerConnectionState::Connected {
                         std::thread::sleep(Duration::from_millis(25));
@@ -293,6 +299,19 @@ impl HostWebRtcSession {
 
                     let frame_opt = {
                         let mut cap = cap_loop.blocking_lock();
+                        if cap.backend_name() == "synthetic-bgra"
+                            && last_real_cap_retry.elapsed() >= Duration::from_secs(2)
+                        {
+                            last_real_cap_retry = Instant::now();
+                            if let Some(real_cap) = try_create_real_capturer() {
+                                tracing::info!(
+                                    "Switching from synthetic to live capture backend ({})",
+                                    real_cap.backend_name()
+                                );
+                                *cap = real_cap;
+                                *kf_loop.blocking_lock() = true;
+                            }
+                        }
                         cap.capture_frame(16).ok().flatten()
                     };
 

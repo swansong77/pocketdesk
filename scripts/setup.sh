@@ -137,17 +137,37 @@ expand_tilde() {
   fi
 }
 
+canonicalize_dir_path() {
+  local raw="$1"
+  raw="$(expand_tilde "$raw")"
+  if [[ "$raw" == /* ]]; then
+    if [[ -d "$raw" ]]; then
+      (cd "$raw" && pwd -P)
+    else
+      printf '%s\n' "${raw%/}"
+    fi
+  else
+    python3 -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' "$raw" 2>/dev/null || printf '%s/%s\n' "$(pwd -P)" "${raw#./}"
+  fi
+}
+
 resolve_install_paths() {
   if [[ "$ROLE" == "doctor" ]]; then
     if [[ -z "$INSTALL_DIR" && -z "$PREFIX" && -z "$APPS_DIR" && -f "$CONFIG_PATHS_FILE" ]]; then
       local saved_prefix="" saved_apps=""
       # shellcheck disable=SC1090
       source "$CONFIG_PATHS_FILE" || true
-      PREFIX="${saved_prefix:-/usr/local/bin}"
-      if [[ "$OS_RAW" == "Darwin" ]]; then
-        APPS_DIR="${saved_apps:-/Applications}"
+      if [[ "${saved_prefix:-}" == /* ]]; then
+        PREFIX="$saved_prefix"
       else
-        APPS_DIR="${saved_apps:-$HOME/.local/opt}"
+        PREFIX="/usr/local/bin"
+      fi
+      if [[ "${saved_apps:-}" == /* ]]; then
+        APPS_DIR="$saved_apps"
+      elif [[ "$OS_RAW" == "Darwin" ]]; then
+        APPS_DIR="/Applications"
+      else
+        APPS_DIR="$HOME/.local/opt"
       fi
     fi
   elif [[ -z "$INSTALL_DIR" && -z "$PREFIX" && -z "$APPS_DIR" && -t 0 && "$AUTO_YES" -eq 0 ]]; then
@@ -188,9 +208,9 @@ resolve_install_paths() {
     SRC_DIR="${SRC_DIR:-$HOME/.pocketdesk}"
   fi
 
-  PREFIX="$(expand_tilde "$PREFIX")"
-  APPS_DIR="$(expand_tilde "$APPS_DIR")"
-  SRC_DIR="$(expand_tilde "$SRC_DIR")"
+  PREFIX="$(canonicalize_dir_path "$PREFIX")"
+  APPS_DIR="$(canonicalize_dir_path "$APPS_DIR")"
+  SRC_DIR="$(canonicalize_dir_path "$SRC_DIR")"
 
   if [[ "$ROLE" != "doctor" ]]; then
     mkdir -p "$(dirname "$CONFIG_PATHS_FILE")"
@@ -463,8 +483,8 @@ wrap_macos_host_app() {
   <key>CFBundleIdentifier</key><string>dev.pocketdesk.host</string>
   <key>CFBundleName</key><string>PocketDesk Host</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.14</string>
-  <key>CFBundleVersion</key><string>15</string>
+  <key>CFBundleShortVersionString</key><string>0.1.15</string>
+  <key>CFBundleVersion</key><string>16</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSScreenCaptureUsageDescription</key><string>PocketDesk Host captures your Mac screen to stream directly to your paired devices.</string>
   <key>NSLocalNetworkUsageDescription</key><string>PocketDesk Host advertises and accepts direct LAN connections from your paired devices.</string>
@@ -594,8 +614,35 @@ guide_macos_permissions() {
   fi
 }
 
+stop_existing_host() {
+  local was_running=0
+  if pgrep -x pd-agent >/dev/null 2>&1; then
+    was_running=1
+  fi
+  if [[ "$OS_RAW" == "Darwin" ]]; then
+    local uid plist
+    uid="$(id -u)"
+    plist="$HOME/Library/LaunchAgents/dev.pocketdesk.agent.plist"
+    if [[ -f "$plist" ]]; then
+      launchctl bootout "gui/$uid" "$plist" >/dev/null 2>&1 || launchctl unload "$plist" >/dev/null 2>&1 || true
+    fi
+    pkill -x pd-agent >/dev/null 2>&1 || true
+  elif [[ "$OS_RAW" == "Linux" ]]; then
+    if command -v systemctl >/dev/null 2>&1; then
+      systemctl --user stop pocketdesk-host.service >/dev/null 2>&1 || true
+    fi
+    pkill -x pd-agent >/dev/null 2>&1 || true
+  fi
+  if [[ "$was_running" -eq 1 ]]; then
+    sleep 0.5
+  fi
+  printf '%s\n' "$was_running"
+}
+
 install_host() {
   log "Installing PocketDesk Host Agent (pd-agent)..."
+  local was_running=0
+  was_running="$(stop_existing_host)"
   local asset
   asset="$(release_asset_for_host)"
   local installed=0
@@ -626,12 +673,32 @@ install_host() {
 
   wrap_macos_host_app
   configure_linux_firewall_and_uinput
-  if [[ "$AUTOSTART" == "1" || "$INSTALL_SERVICE" -eq 1 ]]; then
+
+  local has_existing_service=0
+  if [[ "$OS_RAW" == "Darwin" && -f "$HOME/Library/LaunchAgents/dev.pocketdesk.agent.plist" ]]; then
+    has_existing_service=1
+  elif [[ "$OS_RAW" == "Linux" && -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/pocketdesk-host.service" ]]; then
+    has_existing_service=1
+  fi
+
+  if [[ "$AUTOSTART" == "1" || "$INSTALL_SERVICE" -eq 1 || "$has_existing_service" -eq 1 ]]; then
     install_host_service
   elif [[ "$AUTOSTART" != "0" ]] && confirm "Auto-start PocketDesk Host automatically after restarting this computer?"; then
     install_host_service
   fi
   guide_macos_permissions
+
+  if [[ "$START_HOST" -eq 0 && "$OS_RAW" == "Darwin" ]]; then
+    local uid
+    uid="$(id -u)"
+    if [[ -f "$HOME/Library/LaunchAgents/dev.pocketdesk.agent.plist" ]]; then
+      launchctl kickstart -k "gui/$uid/dev.pocketdesk.agent" >/dev/null 2>&1 || true
+      ok "Restarted PocketDesk Host LaunchAgent service."
+    elif [[ "$was_running" -eq 1 && -d "$APPS_DIR/PocketDesk Host.app" ]]; then
+      open -g "$APPS_DIR/PocketDesk Host.app" >/dev/null 2>&1 || true
+      ok "Restarted $APPS_DIR/PocketDesk Host.app."
+    fi
+  fi
 
   log "Running host setup diagnostics..."
   "$PREFIX/pd-agent" --setup-check || true

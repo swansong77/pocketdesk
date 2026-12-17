@@ -147,6 +147,28 @@ impl ScreenCapturer for SyntheticCapturer {
     }
 }
 
+pub fn try_create_real_capturer() -> Option<Box<dyn ScreenCapturer>> {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(cap) = windows_dxgi::WindowsDxgiCapturer::new() {
+            return Some(Box::new(cap));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(cap) = macos_cg::MacOsCapturer::new() {
+            return Some(Box::new(cap));
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(cap) = linux_portal::LinuxPortalCapturer::new() {
+            return Some(Box::new(cap));
+        }
+    }
+    None
+}
+
 pub fn create_default_capturer() -> Box<dyn ScreenCapturer> {
     #[cfg(target_os = "windows")]
     {

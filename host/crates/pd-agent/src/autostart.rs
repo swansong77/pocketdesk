@@ -62,8 +62,28 @@ pub fn resolve_program_args_for_os(os: &str, opts: &AutostartOptions) -> Vec<Str
     }
 }
 
+fn canonicalize_if_exists(path: PathBuf) -> PathBuf {
+    std::fs::canonicalize(&path).unwrap_or(path)
+}
+
+#[cfg(target_os = "macos")]
+fn resolve_absolute_bundle_exe(base_dir: &str) -> Option<PathBuf> {
+    let base = PathBuf::from(base_dir.trim());
+    if !base.is_absolute() {
+        return None;
+    }
+    let candidate = base.join("PocketDesk Host.app/Contents/MacOS/pd-agent");
+    if candidate.is_file() {
+        Some(canonicalize_if_exists(candidate))
+    } else {
+        None
+    }
+}
+
 pub fn resolve_preferred_executable() -> Result<PathBuf> {
-    let exe = std::env::current_exe().context("cannot determine current pd-agent executable")?;
+    let exe = canonicalize_if_exists(
+        std::env::current_exe().context("cannot determine current pd-agent executable")?,
+    );
 
     #[cfg(target_os = "macos")]
     {
@@ -80,8 +100,6 @@ pub fn resolve_preferred_executable() -> Result<PathBuf> {
 
 #[cfg(target_os = "macos")]
 fn find_macos_app_bundle_exe() -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-
     if let Some(home) = home_dir() {
         let paths_file = std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
@@ -92,23 +110,25 @@ fn find_macos_app_bundle_exe() -> Option<PathBuf> {
             for line in raw.lines() {
                 if let Some(val) = line.strip_prefix("saved_apps=") {
                     let cleaned = val.trim().trim_matches('\'').trim_matches('"');
-                    if !cleaned.is_empty() {
-                        candidates.push(
-                            PathBuf::from(cleaned)
-                                .join("PocketDesk Host.app/Contents/MacOS/pd-agent"),
-                        );
+                    if let Some(resolved) = resolve_absolute_bundle_exe(cleaned) {
+                        return Some(resolved);
                     }
                 }
             }
         }
-        candidates.push(home.join("Applications/PocketDesk Host.app/Contents/MacOS/pd-agent"));
+        let home_candidate =
+            home.join("Applications/PocketDesk Host.app/Contents/MacOS/pd-agent");
+        if home_candidate.is_file() {
+            return Some(canonicalize_if_exists(home_candidate));
+        }
     }
 
-    candidates.push(PathBuf::from(
-        "/Applications/PocketDesk Host.app/Contents/MacOS/pd-agent",
-    ));
-
-    candidates.into_iter().find(|p| p.is_file())
+    let system_candidate = PathBuf::from("/Applications/PocketDesk Host.app/Contents/MacOS/pd-agent");
+    if system_candidate.is_file() {
+        Some(canonicalize_if_exists(system_candidate))
+    } else {
+        None
+    }
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -885,5 +905,13 @@ mod tests {
             win_cmd,
             r#""C:\Program Files\PocketDesk\pd-agent.exe" --tray --background --port 47989"#
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn ignores_relative_saved_apps_paths_in_macos_bundle_lookup() {
+        assert!(resolve_absolute_bundle_exe(".").is_none());
+        assert!(resolve_absolute_bundle_exe("./apps").is_none());
+        assert!(resolve_absolute_bundle_exe("").is_none());
     }
 }

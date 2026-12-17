@@ -48,6 +48,18 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+abs_dir_path() {
+  local raw="$1"
+  if [[ -d "$raw" ]]; then
+    (cd "$raw" && pwd -P)
+  else
+    python3 -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' "$raw" 2>/dev/null || printf '%s\n' "${raw%/}"
+  fi
+}
+
+PREFIX="$(abs_dir_path "$PREFIX")"
+APP_DIR="$(abs_dir_path "$APP_DIR")"
+
 if ! command -v "$CARGO_BIN" >/dev/null 2>&1; then
   if command -v cargo >/dev/null 2>&1; then
     CARGO_BIN="$(command -v cargo)"
@@ -100,8 +112,8 @@ if [[ "$OS_NAME" == "Darwin" ]]; then
   <key>CFBundleIdentifier</key><string>dev.pocketdesk.host</string>
   <key>CFBundleName</key><string>PocketDesk Host</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.14</string>
-  <key>CFBundleVersion</key><string>15</string>
+  <key>CFBundleShortVersionString</key><string>0.1.15</string>
+  <key>CFBundleVersion</key><string>16</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSScreenCaptureUsageDescription</key><string>PocketDesk Host captures your Mac screen to stream directly to your paired devices.</string>
   <key>NSLocalNetworkUsageDescription</key><string>PocketDesk Host advertises and accepts direct LAN connections from your paired devices.</string>

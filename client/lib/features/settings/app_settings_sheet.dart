@@ -127,7 +127,7 @@ class _AppSettingsSheetState extends State<AppSettingsSheet> {
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
                   ),
                 ),
-                StatusPill(label: 'v0.1.14', color: PocketDeskTheme.accent),
+                StatusPill(label: 'v0.1.15', color: PocketDeskTheme.accent),
               ],
             ),
             const SizedBox(height: 18),
