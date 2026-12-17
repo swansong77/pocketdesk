@@ -45,6 +45,7 @@ class DiscoveryService {
       StreamController<List<DiscoveredLanPeer>>.broadcast();
 
   Stream<List<DiscoveredLanPeer>> get lanPeersStream => _peersController.stream;
+  List<DiscoveredLanPeer> get currentLanPeers => _lanPeers.values.toList();
 
   Future<void> startMdnsBrowse() async {
     await stopMdnsBrowse();

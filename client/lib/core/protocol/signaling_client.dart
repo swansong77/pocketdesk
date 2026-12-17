@@ -70,14 +70,65 @@ class SignalingClient {
     await _socket.flush();
   }
 
+  Future<PairInfo> fetchPairInfo() async {
+    await send({'type': 'pair_info_request'});
+    final resp = await messages.first;
+    if (resp['type'] != 'pair_info_response') {
+      throw StateError('Unexpected pair_info response: $resp');
+    }
+    return PairInfo.fromJson(resp);
+  }
+
   Future<PairedHost> pairWithHost(
     QrPairingPayload qr,
     ClientIdentity identity,
-  ) async {
+  ) {
+    return _sendAndVerifyPairRequest(
+      hostId: qr.hostId,
+      hostName: qr.name,
+      hostPubB64: qr.ed25519Pub,
+      endpoints: qr.endpoints,
+      macAddrs: qr.macAddrs,
+      secretTokenOrCode: qr.pairToken,
+      identity: identity,
+    );
+  }
+
+  Future<PairedHost> pairWithCode(
+    PairInfo info,
+    String rawCode,
+    ClientIdentity identity,
+  ) {
+    final digits = rawCode.replaceAll(RegExp(r'\D'), '');
+    if (digits.length != 6) {
+      throw const FormatException(
+        'Enter the 6-digit Pair Code shown on the host.',
+      );
+    }
+    return _sendAndVerifyPairRequest(
+      hostId: info.hostId,
+      hostName: info.hostName,
+      hostPubB64: info.ed25519Pub,
+      endpoints: info.endpoints,
+      macAddrs: info.macAddrs,
+      secretTokenOrCode: digits,
+      identity: identity,
+    );
+  }
+
+  Future<PairedHost> _sendAndVerifyPairRequest({
+    required String hostId,
+    required String hostName,
+    required String hostPubB64,
+    required HostEndpoints endpoints,
+    required List<String> macAddrs,
+    required String secretTokenOrCode,
+    required ClientIdentity identity,
+  }) async {
     final sig = await identity.signPairRequest(
-      qr.pairToken,
+      secretTokenOrCode,
       tlsFingerprintHex,
-      qr.hostId,
+      hostId,
     );
     await send({
       'type': 'pair_request',
@@ -85,7 +136,7 @@ class SignalingClient {
       'client_id': identity.deviceId,
       'client_name': identity.name,
       'client_pub_b64': identity.publicKeyB64,
-      'pair_token': qr.pairToken,
+      'pair_token': secretTokenOrCode,
       'signature': sig,
     });
 
@@ -98,10 +149,10 @@ class SignalingClient {
     }
 
     final hostTranscript = utf8.encode(
-      'PD-PAIR-V1|${qr.pairToken}|$tlsFingerprintHex|${qr.hostId}|${qr.hostId}',
+      'PD-PAIR-V1|$secretTokenOrCode|$tlsFingerprintHex|$hostId|$hostId',
     );
     final valid = await ClientIdentity.verifyEd25519(
-      qr.ed25519Pub,
+      hostPubB64,
       hostTranscript,
       resp['signature'] as String,
     );
@@ -110,11 +161,11 @@ class SignalingClient {
     }
 
     return PairedHost(
-      hostId: qr.hostId,
-      name: qr.name,
-      ed25519PubB64: qr.ed25519Pub,
-      endpoints: qr.endpoints,
-      macAddrs: qr.macAddrs,
+      hostId: hostId,
+      name: hostName,
+      ed25519PubB64: hostPubB64,
+      endpoints: endpoints,
+      macAddrs: macAddrs,
     );
   }
 

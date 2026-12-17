@@ -324,10 +324,18 @@ async fn main() -> Result<()> {
         let qr_identity = identity.clone();
         let qr_port = cli.port;
         let qr_macs = cli.mac.clone();
-        let generate_qr: Box<dyn Fn() -> Result<String> + Send + Sync> = Box::new(move || {
-            let token = qr_state.rotate_pair_token(300);
-            build_qr_json_parts(qr_port, &qr_macs, &qr_identity, &token.token_b64, token.expires_at)
-        });
+        let generate_qr: Box<dyn Fn() -> Result<(String, String)> + Send + Sync> =
+            Box::new(move || {
+                let token = qr_state.rotate_pair_token(300);
+                let json = build_qr_json_parts(
+                    qr_port,
+                    &qr_macs,
+                    &qr_identity,
+                    &token.token_b64,
+                    token.expires_at,
+                )?;
+                Ok((json, token.short_code))
+            });
 
         #[cfg(target_os = "macos")]
         {
@@ -361,9 +369,10 @@ async fn main() -> Result<()> {
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             let _ = notify;
-            let json = generate_qr()?;
+            let (json, short_code) = generate_qr()?;
             let rendered = ui_assets::render_qr_terminal(&json)?;
-            println!("\n=== PocketDesk Pairing QR (expires in 5m) ===");
+            println!("\n=== PocketDesk Pairing (expires in 5m) ===");
+            println!("Quick Pair Code (no camera): {}", format_pair_code(&short_code));
             println!("{rendered}");
             println!("Pairing JSON:\n{json}\n");
             let addr: SocketAddr = format!("0.0.0.0:{}", cli.port).parse()?;
@@ -380,9 +389,16 @@ async fn main() -> Result<()> {
             .dark_color(unicode::Dense1x2::Light)
             .light_color(unicode::Dense1x2::Dark)
             .build();
-        println!("\n=== PocketDesk Pairing QR (expires in 5m) ===");
+        println!("\n=== PocketDesk Pairing (expires in 5m) ===");
+        println!("Quick Pair Code (no camera): {}", format_pair_code(&token.short_code));
         println!("{rendered}");
         println!("Pairing JSON:\n{json}\n");
+    } else if cli.serve || cli.headless_proxy {
+        let token = state.rotate_pair_token(300);
+        tracing::info!(
+            "Quick Pair Code (no camera, expires in 5m): {}",
+            format_pair_code(&token.short_code)
+        );
     }
 
     if cli.serve || cli.headless_proxy {
@@ -506,6 +522,14 @@ pub async fn serve_from_service(stop_flag: &AtomicBool) -> Result<()> {
     }
     srv.abort();
     Ok(())
+}
+
+fn format_pair_code(digits: &str) -> String {
+    if digits.len() == 6 {
+        format!("{}-{}", &digits[..3], &digits[3..])
+    } else {
+        digits.to_string()
+    }
 }
 
 fn hostname_fallback() -> String {

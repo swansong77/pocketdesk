@@ -66,6 +66,39 @@ class HostEndpoints {
       };
 }
 
+class PairInfo {
+  final String hostId;
+  final String hostName;
+  final String ed25519Pub;
+  final HostEndpoints endpoints;
+  final List<String> macAddrs;
+  final bool pairingActive;
+
+  const PairInfo({
+    required this.hostId,
+    required this.hostName,
+    required this.ed25519Pub,
+    required this.endpoints,
+    required this.macAddrs,
+    required this.pairingActive,
+  });
+
+  factory PairInfo.fromJson(Map<String, dynamic> json) {
+    return PairInfo(
+      hostId: json['host_id'] as String,
+      hostName: json['host_name'] as String,
+      ed25519Pub: json['ed25519_pub'] as String,
+      endpoints: HostEndpoints(
+        lan: List<String>.from(json['lan_addrs'] as List? ?? const []),
+        tailscaleIp: json['tailscale_ip'] as String?,
+        magicDns: json['magic_dns'] as String?,
+      ),
+      macAddrs: List<String>.from(json['mac_addrs'] as List? ?? const []),
+      pairingActive: json['pairing_active'] as bool? ?? false,
+    );
+  }
+}
+
 class QrPairingPayload {
   final int v;
   final String hostId;

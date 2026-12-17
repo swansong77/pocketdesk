@@ -36,6 +36,7 @@ const IDM_COPY_QR: usize = 1002;
 const IDM_SETUP_CHECK: usize = 1003;
 const IDM_EXIT: usize = 1004;
 const IDM_TOGGLE_AUTOSTART: usize = 1005;
+const IDM_COPY_CODE: usize = 1006;
 const IDC_BTN_COPY: usize = 2001;
 const IDC_BTN_REFRESH: usize = 2002;
 
@@ -44,7 +45,7 @@ pub struct TrayCallbacks {
     pub port: u16,
     pub lan_summary: String,
     pub tailscale_summary: String,
-    pub generate_qr: Box<dyn Fn() -> Result<String> + Send + Sync>,
+    pub generate_qr: Box<dyn Fn() -> Result<(String, String)> + Send + Sync>,
     pub setup_summary: String,
     pub show_qr_on_start: bool,
     pub shutdown_tx: Arc<tokio::sync::Notify>,
@@ -56,8 +57,9 @@ struct WinTrayState {
     lan_summary: String,
     tailscale_summary: String,
     setup_summary: String,
-    generate_qr: Box<dyn Fn() -> Result<String> + Send + Sync>,
+    generate_qr: Box<dyn Fn() -> Result<(String, String)> + Send + Sync>,
     current_qr_json: String,
+    current_pair_code: String,
     qr_w: u32,
     qr_h: u32,
     qr_bgra: Vec<u8>,
@@ -127,13 +129,24 @@ unsafe fn create_branded_hicon(size: u32) -> Option<HICON> {
     hicon
 }
 
+fn format_code_dash(code: &str) -> String {
+    if code.len() == 6 {
+        format!("{}-{}", &code[..3], &code[3..])
+    } else if code.is_empty() {
+        "------".into()
+    } else {
+        code.to_string()
+    }
+}
+
 fn refresh_qr_pixels() {
     let Some(lock) = WIN_STATE.get() else {
         return;
     };
     let mut st = lock.lock().expect("win tray lock");
-    if let Ok(fresh) = (st.generate_qr)() {
-        st.current_qr_json = fresh;
+    if let Ok((fresh_json, fresh_code)) = (st.generate_qr)() {
+        st.current_qr_json = fresh_json;
+        st.current_pair_code = fresh_code;
     }
     if let Ok((w, h, rgba)) = ui_assets::render_qr_rgba(&st.current_qr_json, 260) {
         st.qr_w = w;
@@ -256,6 +269,7 @@ pub fn run_windows_tray(cb: TrayCallbacks) -> Result<()> {
             setup_summary: cb.setup_summary,
             generate_qr: cb.generate_qr,
             current_qr_json: String::new(),
+            current_pair_code: String::new(),
             qr_w: 0,
             qr_h: 0,
             qr_bgra: Vec::new(),
@@ -281,6 +295,8 @@ pub fn run_windows_tray(cb: TrayCallbacks) -> Result<()> {
         let _ = Shell_NotifyIconW(NIM_ADD, &nid);
         if cb.show_qr_on_start {
             show_qr_window();
+        } else {
+            refresh_qr_pixels();
         }
 
         let mut msg = MSG::default();
@@ -323,6 +339,15 @@ unsafe extern "system" fn tray_wnd_proc(
                         let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
                     }
                     let _ = AppendMenuW(hmenu, MF_STRING, IDM_SHOW_QR, w!("Show Pairing QR Code..."));
+                    let code_label = WIN_STATE
+                        .get()
+                        .map(|m| {
+                            let st = m.lock().expect("win tray lock");
+                            format!("Copy Pair Code ({})", format_code_dash(&st.current_pair_code))
+                        })
+                        .unwrap_or_else(|| "Copy Pair Code".into());
+                    let code_wide = to_wide_null(&code_label);
+                    let _ = AppendMenuW(hmenu, MF_STRING, IDM_COPY_CODE, PCWSTR(code_wide.as_ptr()));
                     let _ = AppendMenuW(hmenu, MF_STRING, IDM_COPY_QR, w!("Copy Pairing JSON"));
                     let _ = AppendMenuW(hmenu, MF_STRING, IDM_SETUP_CHECK, w!("Setup & Encoder Check"));
                     let autostart_flag = if autostart::status().enabled {
@@ -359,6 +384,7 @@ unsafe extern "system" fn tray_wnd_proc(
             let cmd = wparam.0 & 0xffff;
             match cmd {
                 IDM_SHOW_QR => show_qr_window(),
+                IDM_COPY_CODE => copy_current_code(),
                 IDM_COPY_QR => copy_current_qr(),
                 IDM_SETUP_CHECK => {
                     let body = WIN_STATE
@@ -405,13 +431,29 @@ fn copy_current_qr() {
     if let Some(lock) = WIN_STATE.get() {
         let mut st = lock.lock().expect("win tray lock");
         if st.current_qr_json.is_empty() {
-            if let Ok(fresh) = (st.generate_qr)() {
-                st.current_qr_json = fresh;
+            if let Ok((fresh_json, fresh_code)) = (st.generate_qr)() {
+                st.current_qr_json = fresh_json;
+                st.current_pair_code = fresh_code;
             }
         }
         let txt = st.current_qr_json.clone();
         drop(st);
         let _ = OsClipboard.write_text(&txt);
+    }
+}
+
+fn copy_current_code() {
+    if let Some(lock) = WIN_STATE.get() {
+        let mut st = lock.lock().expect("win tray lock");
+        if st.current_pair_code.is_empty() {
+            if let Ok((fresh_json, fresh_code)) = (st.generate_qr)() {
+                st.current_qr_json = fresh_json;
+                st.current_pair_code = fresh_code;
+            }
+        }
+        let dashed = format_code_dash(&st.current_pair_code);
+        drop(st);
+        let _ = OsClipboard.write_text(&dashed);
     }
 }
 
@@ -475,8 +517,12 @@ unsafe extern "system" fn qr_wnd_proc(
                 let _ = SetBkMode(hdc, TRANSPARENT);
                 let _ = SetTextColor(hdc, COLORREF(0x00FAF8F0));
                 let info = format!(
-                    "Host: {} (:{})\r\nLAN: {}\r\nTailscale: {}\r\nScan with PocketDesk Client",
-                    st.host_name, st.port, st.lan_summary, st.tailscale_summary
+                    "Pair Code (No Camera): {}\r\nHost: {} (:{}) · LAN: {}\r\nTailscale: {}",
+                    format_code_dash(&st.current_pair_code),
+                    st.host_name,
+                    st.port,
+                    st.lan_summary,
+                    st.tailscale_summary
                 );
                 let mut wide = to_wide_null(&info);
                 let text_len = wide.len().saturating_sub(1);

@@ -4,6 +4,18 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SignalingMessage {
+    PairInfoRequest,
+    PairInfoResponse {
+        v: u32,
+        host_id: Uuid,
+        host_name: String,
+        ed25519_pub: String,
+        mac_addrs: Vec<String>,
+        lan_addrs: Vec<String>,
+        tailscale_ip: Option<String>,
+        magic_dns: Option<String>,
+        pairing_active: bool,
+    },
     PairRequest {
         v: u32,
         client_id: Uuid,

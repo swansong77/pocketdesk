@@ -55,7 +55,7 @@ pub struct MacTrayCallbacks {
     pub lan_summary: String,
     pub tailscale_summary: String,
     pub preferred_address: String,
-    pub generate_qr: Box<dyn Fn() -> Result<String> + Send + Sync>,
+    pub generate_qr: Box<dyn Fn() -> Result<(String, String)> + Send + Sync>,
     pub show_qr_on_start: bool,
     pub shutdown_tx: Arc<tokio::sync::Notify>,
 }
@@ -66,13 +66,15 @@ struct MacTrayState {
     lan_summary: String,
     tailscale_summary: String,
     preferred_address: String,
-    generate_qr: Box<dyn Fn() -> Result<String> + Send + Sync>,
+    generate_qr: Box<dyn Fn() -> Result<(String, String)> + Send + Sync>,
     current_qr_json: String,
+    current_pair_code: String,
     shutdown_tx: Arc<tokio::sync::Notify>,
     app: Id,
     status_item: Id,
     dock_menu: Id,
     perm_menu_item: Id,
+    pair_code_menu_item: Id,
     autostart_menu_item: Id,
     dock_autostart_item: Id,
     qr_window: Id,
@@ -224,15 +226,26 @@ fn format_permissions_label() -> String {
     }
 }
 
-fn format_qr_info_text(host_name: &str, port: u16, lan: &str, ts: &str) -> String {
+fn format_code_dash(code: &str) -> String {
+    if code.len() == 6 {
+        format!("{}-{}", &code[..3], &code[3..])
+    } else if code.is_empty() {
+        "------".into()
+    } else {
+        code.to_string()
+    }
+}
+
+fn format_qr_info_text(host_name: &str, port: u16, lan: &str, ts: &str, pair_code: &str) -> String {
     let (screen_ok, ax_ok) = current_perm_flags();
+    let dashed = format_code_dash(pair_code);
     if screen_ok && ax_ok {
         format!(
-            "Host: {host_name} (:{port})\nLAN: {lan}\nTailscale: {ts}\nQR expires every 5 minutes"
+            "Pair Code (No Camera): {dashed}\nHost: {host_name} (:{port})\nLAN: {lan} · Tailscale: {ts}"
         )
     } else {
         format!(
-            "Host: {host_name} (:{port}) · ⚠ Grant Permissions\nLAN: {lan}\nTailscale: {ts}\nEnable Screen Recording & Control, then Restart Host"
+            "Pair Code (No Camera): {dashed} · ⚠ Grant Permissions\nHost: {host_name} (:{port}) · LAN: {lan}\nEnable Screen Recording & Control, then Restart Host"
         )
     }
 }
@@ -241,18 +254,30 @@ unsafe fn refresh_permissions_ui() {
     let Some(st_arc) = TRAY_STATE.get() else {
         return;
     };
-    let (status_item, perm_item, info_label, info_text) = {
+    let (status_item, perm_item, code_item, info_label, info_text, pair_code) = {
         let st = st_arc.lock().expect("tray state lock");
         (
             st.status_item,
             st.perm_menu_item,
+            st.pair_code_menu_item,
             st.info_label,
-            format_qr_info_text(&st.host_name, st.port, &st.lan_summary, &st.tailscale_summary),
+            format_qr_info_text(
+                &st.host_name,
+                st.port,
+                &st.lan_summary,
+                &st.tailscale_summary,
+                &st.current_pair_code,
+            ),
+            st.current_pair_code.clone(),
         )
     };
     let (screen_ok, ax_ok) = current_perm_flags();
     if !perm_item.is_null() {
         msg_void_id(perm_item, sel("setTitle:"), ns_str(&format_permissions_label()));
+    }
+    if !code_item.is_null() {
+        let lbl = format!("Copy Pair Code ({})", format_code_dash(&pair_code));
+        msg_void_id(code_item, sel("setTitle:"), ns_str(&lbl));
     }
     if !info_label.is_null() {
         msg_void_id(info_label, sel("setStringValue:"), ns_str(&info_text));
@@ -281,11 +306,14 @@ unsafe fn refresh_qr_image_and_show(show_window: bool) {
     };
     let (qr_json, image_view, window, app) = {
         let mut st = state_arc.lock().expect("tray state lock");
-        if let Ok(fresh) = (st.generate_qr)() {
-            st.current_qr_json = fresh;
+        if let Ok((fresh_json, fresh_code)) = (st.generate_qr)() {
+            st.current_qr_json = fresh_json;
+            st.current_pair_code = fresh_code;
         }
         (st.current_qr_json.clone(), st.qr_image_view, st.qr_window, st.app)
     };
+
+    refresh_permissions_ui();
 
     if let Ok((w, h, rgba)) = ui_assets::render_qr_rgba(&qr_json, 280) {
         let qr_img = ns_image_from_rgba(w, h, &rgba, 270.0, 270.0, false);
@@ -353,6 +381,7 @@ unsafe fn build_qr_window(state_arc: &Arc<Mutex<MacTrayState>>) {
         st.port,
         &st.lan_summary,
         &st.tailscale_summary,
+        &st.current_pair_code,
     );
     let info_lbl = msg1(cls("NSTextField"), sel("labelWithString:"), ns_str(&info_text));
     msg_void_rect(
@@ -435,13 +464,32 @@ extern "C" fn on_copy_qr(_self: Id, _cmd: Sel, _sender: Id) {
     if let Some(st_arc) = TRAY_STATE.get() {
         let mut st = st_arc.lock().expect("tray state lock");
         if st.current_qr_json.is_empty() {
-            if let Ok(fresh) = (st.generate_qr)() {
-                st.current_qr_json = fresh;
+            if let Ok((fresh_json, fresh_code)) = (st.generate_qr)() {
+                st.current_qr_json = fresh_json;
+                st.current_pair_code = fresh_code;
             }
         }
         let txt = st.current_qr_json.clone();
         drop(st);
         unsafe { copy_to_pasteboard(&txt) };
+    }
+}
+
+extern "C" fn on_copy_pair_code(_self: Id, _cmd: Sel, _sender: Id) {
+    if let Some(st_arc) = TRAY_STATE.get() {
+        let mut st = st_arc.lock().expect("tray state lock");
+        if st.current_pair_code.is_empty() {
+            if let Ok((fresh_json, fresh_code)) = (st.generate_qr)() {
+                st.current_qr_json = fresh_json;
+                st.current_pair_code = fresh_code;
+            }
+        }
+        let code = st.current_pair_code.clone();
+        drop(st);
+        unsafe {
+            copy_to_pasteboard(&format_code_dash(&code));
+            refresh_permissions_ui();
+        }
     }
 }
 
@@ -594,6 +642,7 @@ unsafe fn register_objc_classes() {
         class_addMethod(target_cls, sel("onShowQr:"), on_show_qr as *const c_void, c_types_v.as_ptr());
         class_addMethod(target_cls, sel("onRefreshQr:"), on_refresh_qr as *const c_void, c_types_v.as_ptr());
         class_addMethod(target_cls, sel("onCopyQr:"), on_copy_qr as *const c_void, c_types_v.as_ptr());
+        class_addMethod(target_cls, sel("onCopyPairCode:"), on_copy_pair_code as *const c_void, c_types_v.as_ptr());
         class_addMethod(target_cls, sel("onCopyAddress:"), on_copy_address as *const c_void, c_types_v.as_ptr());
         class_addMethod(target_cls, sel("onRequestPerms:"), on_request_perms as *const c_void, c_types_v.as_ptr());
         class_addMethod(target_cls, sel("onResetAndRequestPerms:"), on_reset_and_request_perms as *const c_void, c_types_v.as_ptr());
@@ -695,6 +744,8 @@ pub fn run_macos_tray(cb: MacTrayCallbacks) -> Result<()> {
 
         msg_void_id(menu, sel("addItem:"), msg0(cls("NSMenuItem"), sel("separatorItem")));
         add_menu_item(menu, "Show Pairing QR Code…", Some("onShowQr:"), target);
+        let pair_code_item = add_menu_item(menu, "Copy Pair Code (------)", Some("onCopyPairCode:"), target);
+        let _ = msg0(pair_code_item, sel("retain"));
         add_menu_item(menu, "Copy Pairing JSON", Some("onCopyQr:"), target);
         add_menu_item(menu, "Copy Host Address", Some("onCopyAddress:"), target);
 
@@ -754,11 +805,13 @@ pub fn run_macos_tray(cb: MacTrayCallbacks) -> Result<()> {
             preferred_address: cb.preferred_address,
             generate_qr: cb.generate_qr,
             current_qr_json: String::new(),
+            current_pair_code: String::new(),
             shutdown_tx: cb.shutdown_tx,
             app,
             status_item,
             dock_menu,
             perm_menu_item: perm_item,
+            pair_code_menu_item: pair_code_item,
             autostart_menu_item: autostart_item,
             dock_autostart_item,
             qr_window: std::ptr::null_mut(),

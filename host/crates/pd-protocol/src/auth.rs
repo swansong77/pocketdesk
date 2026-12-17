@@ -270,6 +270,17 @@ pub fn random_nonce_b64(len: usize) -> String {
     B64.encode(buf)
 }
 
+pub fn random_pair_code_6() -> String {
+    let mut buf = [0u8; 4];
+    OsRng.fill_bytes(&mut buf);
+    let val = u32::from_le_bytes(buf) % 1_000_000;
+    format!("{val:06}")
+}
+
+pub fn normalize_pair_code(raw: &str) -> String {
+    raw.chars().filter(|c| c.is_ascii_digit()).collect()
+}
+
 pub fn sha256_hex(data: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(data);

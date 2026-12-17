@@ -134,7 +134,11 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!mounted) return;
     final paired = await Navigator.of(context).push<PairedHost>(
       MaterialPageRoute(
-        builder: (_) => QrPairScreen(identity: identity, store: _store),
+        builder: (_) => QrPairScreen(
+          identity: identity,
+          store: _store,
+          discovery: _discovery,
+        ),
       ),
     );
     if (paired != null) {

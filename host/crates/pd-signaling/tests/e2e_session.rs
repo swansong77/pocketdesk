@@ -357,3 +357,100 @@ async fn e2e_unpaired_rejection_pairing_auth_and_webrtc_stream() {
     server_handle.abort();
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[tokio::test]
+async fn e2e_pair_info_and_six_digit_code_pairing() {
+    let temp_dir = std::env::temp_dir().join(format!("pd_e2e_code_{}", Uuid::new_v4()));
+    let store = PeerStore::open(&temp_dir).unwrap();
+    let host_identity = store.load_or_create_identity("Code-Host").unwrap();
+
+    let state = SignalingState {
+        identity: host_identity.clone(),
+        store: store.clone(),
+        pair_token: Arc::new(RwLock::new(None)),
+        replay_guard: Arc::new(Mutex::new(ReplayGuard::default())),
+        headless_proxy_only: false,
+    };
+    let active_tok = state.rotate_pair_token(300);
+
+    let tls = build_ephemeral_tls().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_handle = tokio::spawn(run_signaling_listener(listener, tls, state));
+
+    // 1. Discover host identity metadata without leaking secret token/code.
+    let (mut info_tls, _) = connect_tls(addr).await;
+    write_msg(&mut info_tls, &SignalingMessage::PairInfoRequest)
+        .await
+        .unwrap();
+    let info_resp = read_msg(&mut info_tls).await.unwrap().unwrap();
+    let (discovered_id, discovered_pub) = match info_resp {
+        SignalingMessage::PairInfoResponse {
+            host_id,
+            ed25519_pub,
+            pairing_active,
+            ..
+        } => {
+            assert!(pairing_active);
+            (host_id, ed25519_pub)
+        }
+        other => panic!("unexpected response: {other:?}"),
+    };
+    assert_eq!(discovered_id, host_identity.device_id);
+    assert_eq!(discovered_pub, host_identity.public_key_b64());
+
+    // 2. Wrong 6-digit code is rejected.
+    let client_identity = DeviceIdentity::generate("Desktop-NoCam");
+    {
+        let (mut bad_tls, fp) = connect_tls(addr).await;
+        let wrong_code = if active_tok.short_code == "000000" {
+            "111111"
+        } else {
+            "000000"
+        };
+        let sig = client_identity.sign_pair_request(wrong_code, &fp, discovered_id);
+        write_msg(
+            &mut bad_tls,
+            &SignalingMessage::PairRequest {
+                v: PROTOCOL_VERSION,
+                client_id: client_identity.device_id,
+                client_name: client_identity.name.clone(),
+                client_pub_b64: client_identity.public_key_b64(),
+                pair_token: wrong_code.to_string(),
+                signature: sig,
+            },
+        )
+        .await
+        .unwrap();
+        let resp = read_msg(&mut bad_tls).await.unwrap().unwrap();
+        assert!(matches!(resp, SignalingMessage::PairRejected { .. }));
+    }
+
+    // 3. Correct 6-digit code completes mutual Ed25519 pairing.
+    {
+        let (mut tls_stream, fp) = connect_tls(addr).await;
+        let sig =
+            client_identity.sign_pair_request(&active_tok.short_code, &fp, discovered_id);
+        write_msg(
+            &mut tls_stream,
+            &SignalingMessage::PairRequest {
+                v: PROTOCOL_VERSION,
+                client_id: client_identity.device_id,
+                client_name: client_identity.name.clone(),
+                client_pub_b64: client_identity.public_key_b64(),
+                pair_token: active_tok.short_code.clone(),
+                signature: sig,
+            },
+        )
+        .await
+        .unwrap();
+        let resp = read_msg(&mut tls_stream).await.unwrap().unwrap();
+        assert!(matches!(
+            resp,
+            SignalingMessage::PairAck { accepted: true, .. }
+        ));
+    }
+
+    server_handle.abort();
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

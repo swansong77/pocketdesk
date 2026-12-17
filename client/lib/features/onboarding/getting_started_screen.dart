@@ -227,7 +227,7 @@ class _GettingStartedScreenState extends State<GettingStartedScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           const Text(
-                            'Tap Pair PC and point your camera at the QR code printed in your PC terminal—or tap Paste JSON if running without a camera. Unpaired devices are rejected automatically.',
+                            'Tap Pair PC and scan the QR code, pick a nearby PC and enter the 6-digit Quick Code (no camera needed), or tap Paste JSON. Unpaired devices are rejected automatically.',
                             style: TextStyle(
                                 fontSize: 13, color: Colors.white70),
                           ),

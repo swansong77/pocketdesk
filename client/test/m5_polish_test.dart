@@ -239,6 +239,26 @@ void main() {
       expect(hosts.first.hostId, 'h-mac-1');
     });
   });
+
+  group('PairInfo model', () {
+    test('parses zero-camera pair_info_response payload cleanly', () {
+      final info = PairInfo.fromJson({
+        'v': 1,
+        'host_id': 'de94c3bf-5b5c-4452-bbbf-fc71881fbfde',
+        'host_name': 'Mac-Studio',
+        'ed25519_pub': 'abc123',
+        'lan_addrs': ['192.168.1.11:47989'],
+        'tailscale_ip': '100.73.249.98',
+        'magic_dns': 'mac-studio.ts.net',
+        'mac_addrs': ['AA:BB:CC:DD:EE:FF'],
+        'pairing_active': true,
+      });
+      expect(info.hostName, 'Mac-Studio');
+      expect(info.pairingActive, isTrue);
+      expect(info.endpoints.lan, ['192.168.1.11:47989']);
+      expect(info.endpoints.tailscaleIp, '100.73.249.98');
+    });
+  });
 }
 
 class _ThrowingSecureStorage extends FlutterSecureStorage {

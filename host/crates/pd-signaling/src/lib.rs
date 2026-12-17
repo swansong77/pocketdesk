@@ -8,11 +8,15 @@ use anyhow::Result;
 use pd_capture::create_default_capturer;
 use pd_input::create_default_injector;
 use pd_protocol::auth::{
-    random_nonce_b64, sha256_hex, unix_timestamp_now, verify_auth_client, verify_pair_request,
-    verify_sdp_envelope, verify_wol_request, PROTOCOL_VERSION,
+    normalize_pair_code, random_nonce_b64, random_pair_code_6, sha256_hex, unix_timestamp_now,
+    verify_auth_client, verify_pair_request, verify_sdp_envelope, verify_wol_request,
+    PROTOCOL_VERSION,
 };
 use pd_protocol::{DeviceIdentity, PeerRecord, ReplayGuard, SignalingMessage};
-use pd_system::{current_os_name, send_magic_packet, PeerStore};
+use pd_system::{
+    current_os_name, detect_lan_ipv4_addrs, detect_mac_addresses, probe_tailscale_status,
+    send_magic_packet, PeerStore,
+};
 use pd_webrtc::HostWebRtcSession;
 use rcgen::generate_simple_self_signed;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -25,7 +29,9 @@ use crate::framing::{read_msg, write_msg};
 #[derive(Debug, Clone)]
 pub struct ActivePairToken {
     pub token_b64: String,
+    pub short_code: String,
     pub expires_at: i64,
+    pub failed_attempts: u8,
 }
 
 #[derive(Clone)]
@@ -41,7 +47,9 @@ impl SignalingState {
     pub fn rotate_pair_token(&self, ttl_secs: i64) -> ActivePairToken {
         let tok = ActivePairToken {
             token_b64: random_nonce_b64(16),
+            short_code: random_pair_code_6(),
             expires_at: unix_timestamp_now() + ttl_secs,
+            failed_attempts: 0,
         };
         if let Ok(mut guard) = self.pair_token.try_write() {
             *guard = Some(tok.clone());
@@ -120,6 +128,32 @@ async fn handle_connection(
     };
 
     match first {
+        SignalingMessage::PairInfoRequest => {
+            let active = state.pair_token.read().await.clone();
+            let pairing_active = active
+                .as_ref()
+                .map(|t| t.expires_at >= unix_timestamp_now())
+                .unwrap_or(false);
+            let ts = probe_tailscale_status();
+            let port = tcp_local_port(&tls_stream).unwrap_or(47989);
+            let lan_addrs = detect_lan_ipv4_addrs()
+                .into_iter()
+                .map(|ip| format!("{ip}:{port}"))
+                .collect();
+            let resp = SignalingMessage::PairInfoResponse {
+                v: PROTOCOL_VERSION,
+                host_id: state.identity.device_id,
+                host_name: state.identity.name.clone(),
+                ed25519_pub: state.identity.public_key_b64(),
+                mac_addrs: detect_mac_addresses(),
+                lan_addrs,
+                tailscale_ip: ts.self_ip,
+                magic_dns: ts.self_dns_name,
+                pairing_active,
+            };
+            write_msg(&mut tls_stream, &resp).await?;
+            return Ok(());
+        }
         SignalingMessage::HealthPing { ts_unix_ms } => {
             let pong = SignalingMessage::HealthPong {
                 host_id: state.identity.device_id,
@@ -149,26 +183,49 @@ async fn handle_connection(
                 return Ok(());
             }
 
-            let active = state.pair_token.read().await.clone();
-            let valid_token = active
-                .as_ref()
-                .map(|t| t.token_b64 == pair_token && t.expires_at >= unix_timestamp_now())
-                .unwrap_or(false);
+            let normalized_code = normalize_pair_code(&pair_token);
+            let now = unix_timestamp_now();
+            let (matched_token, reject_reason) = {
+                let mut guard = state.pair_token.write().await;
+                match guard.as_mut() {
+                    Some(t) if t.expires_at >= now => {
+                        if t.token_b64 == pair_token {
+                            (Some(t.token_b64.clone()), None)
+                        } else if normalized_code.len() == 6 && t.short_code == normalized_code {
+                            (Some(t.short_code.clone()), None)
+                        } else {
+                            t.failed_attempts = t.failed_attempts.saturating_add(1);
+                            if t.failed_attempts >= 5 {
+                                *guard = None;
+                                (
+                                    None,
+                                    Some("too many failed pairing attempts; refresh pair code on host"),
+                                )
+                            } else {
+                                (None, Some("invalid or expired pairing code/token"))
+                            }
+                        }
+                    }
+                    _ => (None, Some("invalid or expired pairing code/token")),
+                }
+            };
 
-            if !valid_token {
+            let Some(canonical_token) = matched_token else {
                 write_msg(
                     &mut tls_stream,
                     &SignalingMessage::PairRejected {
-                        reason: "invalid or expired pairing token".into(),
+                        reason: reject_reason
+                            .unwrap_or("invalid or expired pairing code/token")
+                            .into(),
                     },
                 )
                 .await?;
                 return Ok(());
-            }
+            };
 
             if verify_pair_request(
                 &client_pub_b64,
-                &pair_token,
+                &canonical_token,
                 &tls_fp,
                 state.identity.device_id,
                 client_id,
@@ -201,7 +258,7 @@ async fn handle_connection(
             *state.pair_token.write().await = None;
 
             let host_sig = state.identity.sign_pair_request(
-                &pair_token,
+                &canonical_token,
                 &tls_fp,
                 state.identity.device_id,
             );
@@ -460,4 +517,8 @@ where
         sess.close().await;
     }
     Ok(())
+}
+
+fn tcp_local_port(stream: &tokio_rustls::server::TlsStream<TcpStream>) -> Option<u16> {
+    stream.get_ref().0.local_addr().ok().map(|a| a.port())
 }
