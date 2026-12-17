@@ -108,6 +108,7 @@ class HostDeviceCard extends StatelessWidget {
   final HostStatus status;
   final ConnectionPath path;
   final bool hasWolProxy;
+  final bool tailscaleReady;
   final VoidCallback onConnect;
   final VoidCallback? onWake;
   final PopupMenuButton<String>? overflowMenu;
@@ -120,6 +121,7 @@ class HostDeviceCard extends StatelessWidget {
     required this.status,
     required this.path,
     this.hasWolProxy = false,
+    this.tailscaleReady = false,
     required this.onConnect,
     this.onWake,
     this.overflowMenu,
@@ -298,6 +300,15 @@ class HostDeviceCard extends StatelessWidget {
                         ),
                     ],
                   ),
+                  if (tailscaleReady && path != ConnectionPath.tailscale)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 5, right: 2),
+                      child: StatusPill(
+                        icon: Icons.hub_outlined,
+                        label: 'Tailscale Ready',
+                        color: Color(0xFF93C5FD),
+                      ),
+                    ),
                   if (hasWolProxy)
                     const Padding(
                       padding: EdgeInsets.only(top: 4, right: 4),

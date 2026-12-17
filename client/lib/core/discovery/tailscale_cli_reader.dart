@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
+
 class TailscalePeer {
   final String hostName;
   final String dnsName;
@@ -22,35 +24,134 @@ class TailscaleSnapshot {
   final String? selfIp;
   final String? selfDnsName;
   final List<TailscalePeer> peers;
+  final bool vpnActive;
+  final String? localInterface;
 
   const TailscaleSnapshot({
     required this.available,
     this.selfIp,
     this.selfDnsName,
     this.peers = const [],
+    this.vpnActive = false,
+    this.localInterface,
   });
 }
 
-/// Reads peer status from the locally installed Tailscale CLI on desktop OSes.
-/// On mobile (Android/iOS), app sandboxing restricts daemon socket access, so
-/// pinned Tailscale IPs & MagicDNS from QR pairing are used directly.
+/// Reads Tailscale status via CLI on desktop and via VPN / interface inspection
+/// (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`, and Android `TRANSPORT_VPN`) across all platforms.
 class TailscaleCliReader {
+  static const MethodChannel _androidNetChannel =
+      MethodChannel('dev.pocketdesk/network');
+
   static bool get isDesktopSupported =>
       Platform.isMacOS || Platform.isWindows || Platform.isLinux;
 
+  static bool isTailscaleIpv4(String ip) {
+    final clean = ip.split('%').first.trim();
+    final parts = clean.split('.');
+    if (parts.length != 4) return false;
+    final first = int.tryParse(parts[0]);
+    final second = int.tryParse(parts[1]);
+    return first == 100 && second != null && second >= 64 && second <= 127;
+  }
+
+  static bool isTailscaleIpv6(String ip) {
+    return ip.toLowerCase().startsWith('fd7a:115c:a1e0:');
+  }
+
+  static List<String> _desktopCliCandidates() {
+    if (Platform.isMacOS) {
+      return const [
+        'tailscale',
+        '/usr/local/bin/tailscale',
+        '/opt/homebrew/bin/tailscale',
+        '/Applications/Tailscale.app/Contents/MacOS/Tailscale',
+      ];
+    }
+    if (Platform.isWindows) {
+      return const [
+        'tailscale',
+        r'C:\Program Files\Tailscale\tailscale.exe',
+        r'C:\Program Files (x86)\Tailscale\tailscale.exe',
+      ];
+    }
+    return const ['tailscale', '/usr/bin/tailscale', '/usr/local/bin/tailscale'];
+  }
+
   static Future<TailscaleSnapshot> readStatus() async {
-    if (!isDesktopSupported) {
-      return const TailscaleSnapshot(available: false);
-    }
-    try {
-      final result = await Process.run('tailscale', ['status', '--json']);
-      if (result.exitCode != 0) {
-        return const TailscaleSnapshot(available: false);
+    if (isDesktopSupported) {
+      for (final bin in _desktopCliCandidates()) {
+        try {
+          final result = await Process.run(bin, ['status', '--json']);
+          if (result.exitCode == 0) {
+            final snap = parseStatusJson(result.stdout as String);
+            if (snap.available || snap.peers.isNotEmpty) {
+              return snap;
+            }
+          }
+        } catch (_) {}
       }
-      return parseStatusJson(result.stdout as String);
-    } catch (_) {
-      return const TailscaleSnapshot(available: false);
     }
+
+    return _detectLocalInterfaceSnapshot();
+  }
+
+  static Future<TailscaleSnapshot> _detectLocalInterfaceSnapshot() async {
+    bool vpnActive = false;
+    String? tsIp;
+    String? tsIpv6;
+    String? ifaceName;
+
+    if (Platform.isAndroid) {
+      try {
+        final raw = await _androidNetChannel
+            .invokeMapMethod<String, dynamic>('getTailscaleStatus');
+        if (raw != null) {
+          vpnActive = raw['vpnActive'] == true;
+          tsIp = raw['tailscaleIp'] as String?;
+          tsIpv6 = raw['tailscaleIpv6'] as String?;
+          ifaceName = raw['interfaceName'] as String?;
+        }
+      } catch (_) {}
+    }
+
+    if (tsIp == null) {
+      try {
+        final ifaces = await NetworkInterface.list(
+          includeLoopback: false,
+          includeLinkLocal: false,
+        );
+        for (final ni in ifaces) {
+          final lower = ni.name.toLowerCase();
+          final looksLikeTunnel = lower.startsWith('tun') ||
+              lower.startsWith('utun') ||
+              lower.contains('tailscale');
+          for (final addr in ni.addresses) {
+            final ip = addr.address.split('%').first;
+            if (addr.type == InternetAddressType.IPv4 && isTailscaleIpv4(ip)) {
+              tsIp ??= ip;
+              ifaceName ??= ni.name;
+            } else if (addr.type == InternetAddressType.IPv6 &&
+                isTailscaleIpv6(ip)) {
+              tsIpv6 ??= ip;
+              ifaceName ??= ni.name;
+            }
+          }
+          if (looksLikeTunnel && ifaceName == null) {
+            ifaceName = ni.name;
+          }
+        }
+      } catch (_) {}
+    }
+
+    final resolvedIp = tsIp ?? tsIpv6;
+    final available = tsIp != null || tsIpv6 != null || vpnActive;
+    return TailscaleSnapshot(
+      available: available,
+      selfIp: resolvedIp,
+      vpnActive: vpnActive || tsIp != null,
+      localInterface: ifaceName,
+    );
   }
 
   static TailscaleSnapshot parseStatusJson(String raw) {

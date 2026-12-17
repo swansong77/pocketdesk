@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pocketdesk_client/app/theme.dart';
 import 'package:pocketdesk_client/core/config/app_settings.dart';
 import 'package:pocketdesk_client/core/config/home_widget_bridge.dart';
+import 'package:pocketdesk_client/core/discovery/discovery_service.dart';
+import 'package:pocketdesk_client/core/discovery/tailscale_cli_reader.dart';
 import 'package:pocketdesk_client/core/input/haptics.dart';
 import 'package:pocketdesk_client/core/input/remote_pointer_helper.dart';
 import 'package:pocketdesk_client/core/input/trackpad_controller.dart';
@@ -257,6 +259,38 @@ void main() {
       expect(info.pairingActive, isTrue);
       expect(info.endpoints.lan, ['192.168.1.11:47989']);
       expect(info.endpoints.tailscaleIp, '100.73.249.98');
+    });
+  });
+
+  group('Tailscale detection and probe state', () {
+    test('detects 100.64.0.0/10 Tailscale CGNAT and fd7a IPv6 addresses', () {
+      expect(TailscaleCliReader.isTailscaleIpv4('100.64.0.1'), isTrue);
+      expect(TailscaleCliReader.isTailscaleIpv4('100.73.249.98'), isTrue);
+      expect(TailscaleCliReader.isTailscaleIpv4('100.127.255.254'), isTrue);
+      expect(TailscaleCliReader.isTailscaleIpv4('100.63.255.1'), isFalse);
+      expect(TailscaleCliReader.isTailscaleIpv4('100.128.0.1'), isFalse);
+      expect(TailscaleCliReader.isTailscaleIpv4('192.168.1.11'), isFalse);
+
+      expect(
+        TailscaleCliReader.isTailscaleIpv6('fd7a:115c:a1e0::ab12:cd34'),
+        isTrue,
+      );
+      expect(TailscaleCliReader.isTailscaleIpv6('fe80::1'), isFalse);
+    });
+
+    test('HostProbeResult tracks dual LAN and Tailscale reachability', () {
+      const probe = HostProbeResult(
+        status: HostStatus.online,
+        path: ConnectionPath.lan,
+        activeEndpoint: '192.168.1.11:47989',
+        lanReachable: true,
+        lanEndpoint: '192.168.1.11:47989',
+        tailscaleReachable: true,
+        tailscaleEndpoint: '100.73.249.98:47989',
+      );
+      expect(probe.lanReachable, isTrue);
+      expect(probe.tailscaleReachable, isTrue);
+      expect(probe.tailscaleEndpoint, '100.73.249.98:47989');
     });
   });
 }

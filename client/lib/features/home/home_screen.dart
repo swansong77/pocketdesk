@@ -39,6 +39,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final Map<String, HostProbeResult> _probes = {};
   final Set<String> _wakingIds = {};
   AppSettings _settings = const AppSettings();
+  TailscaleSnapshot? _localTailscale;
   Timer? _pollTimer;
 
   String? _initError;
@@ -107,9 +108,35 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _refreshAllHosts() async {
-    for (final host in _hosts) {
+    final tsSnap = await TailscaleCliReader.readStatus();
+    if (mounted) {
+      setState(() => _localTailscale = tsSnap);
+    }
+
+    for (var host in _hosts) {
       if (_wakingIds.contains(host.hostId)) continue;
-      final res = await _discovery.probeHost(host);
+      var res = await _discovery.probeHost(host);
+
+      final missingTsInfo = (host.endpoints.tailscaleIp == null ||
+              host.endpoints.tailscaleIp!.trim().isEmpty) ||
+          (host.endpoints.magicDns == null ||
+              host.endpoints.magicDns!.trim().isEmpty);
+      if (res.status == HostStatus.online &&
+          res.activeEndpoint != null &&
+          missingTsInfo) {
+        final refreshed =
+            await _discovery.refreshHostEndpoints(host, res.activeEndpoint!);
+        if (refreshed != null) {
+          await _store.savePairedHost(refreshed);
+          host = refreshed;
+          if (mounted) {
+            final hosts = await _store.loadPairedHosts();
+            if (mounted) setState(() => _hosts = hosts);
+          }
+          res = await _discovery.probeHost(host);
+        }
+      }
+
       await HomeWidgetBridge.publishHostSummary(
         host: host,
         status: res.status,
@@ -185,13 +212,26 @@ class _HomeScreenState extends State<HomeScreen> {
     } else {
       final probe =
           knownProbe ?? _probes[host.hostId] ?? await _discovery.probeHost(host);
+      final tsConfigured = (host.endpoints.tailscaleIp != null &&
+              host.endpoints.tailscaleIp!.isNotEmpty) ||
+          (host.endpoints.magicDns != null &&
+              host.endpoints.magicDns!.isNotEmpty);
+      final preferTailscaleFallback =
+          probe.path == ConnectionPath.unknown &&
+              tsConfigured &&
+              (_localTailscale?.available == true ||
+                  host.endpoints.lan.isEmpty);
       chosenPath = probe.path == ConnectionPath.unknown
-          ? ConnectionPath.lan
+          ? (preferTailscaleFallback
+              ? ConnectionPath.tailscale
+              : ConnectionPath.lan)
           : probe.path;
       ep = probe.activeEndpoint ??
-          (host.endpoints.lan.isNotEmpty
-              ? host.endpoints.lan.first
-              : '${host.endpoints.tailscaleIp ?? host.endpoints.magicDns}:${host.signalingPort}');
+          (preferTailscaleFallback
+              ? '${host.endpoints.tailscaleIp ?? host.endpoints.magicDns}:${host.signalingPort}'
+              : (host.endpoints.lan.isNotEmpty
+                  ? host.endpoints.lan.first
+                  : '${host.endpoints.tailscaleIp ?? host.endpoints.magicDns}:${host.signalingPort}'));
     }
 
     final idx = ep.lastIndexOf(':');
@@ -530,6 +570,10 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _openHostSettings(PairedHost host) async {
     String? selectedProxyId = host.wolProxyHostId;
     final bcastCtrl = TextEditingController(text: host.broadcastIp);
+    final tsIpCtrl =
+        TextEditingController(text: host.endpoints.tailscaleIp ?? '');
+    final magicDnsCtrl =
+        TextEditingController(text: host.endpoints.magicDns ?? '');
     final existingUnlockPw = await _store.loadHostUnlockPassword(host.hostId);
     final unlockPwCtrl = TextEditingController(text: existingUnlockPw ?? '');
     bool enableBiometricUnlock = existingUnlockPw != null;
@@ -551,10 +595,23 @@ class _HomeScreenState extends State<HomeScreen> {
                   'MACs: ${host.macAddrs.isEmpty ? "None recorded" : host.macAddrs.join(", ")}',
                   style: const TextStyle(fontSize: 12, color: Colors.white70),
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  'Tailscale: ${host.endpoints.tailscaleIp ?? host.endpoints.magicDns ?? "Not configured"}',
-                  style: const TextStyle(fontSize: 12, color: Colors.white70),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: tsIpCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Host Tailscale IP',
+                    hintText: 'e.g. 100.73.249.98',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: magicDnsCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Host MagicDNS Name (optional)',
+                    hintText: 'e.g. my-mac.tailnet.ts.net',
+                    border: OutlineInputBorder(),
+                  ),
                 ),
                 const SizedBox(height: 14),
                 DropdownButtonFormField<String?>(
@@ -630,7 +687,14 @@ class _HomeScreenState extends State<HomeScreen> {
       } else {
         await _store.clearHostUnlockPassword(host.hostId);
       }
+      final nextTsIp = tsIpCtrl.text.trim();
+      final nextMagicDns = magicDnsCtrl.text.trim();
       final updatedHost = host.copyWith(
+        endpoints: HostEndpoints(
+          lan: host.endpoints.lan,
+          tailscaleIp: nextTsIp.isEmpty ? null : nextTsIp,
+          magicDns: nextMagicDns.isEmpty ? null : nextMagicDns,
+        ),
         wolProxyHostId: selectedProxyId,
         clearWolProxy: selectedProxyId == null,
         broadcastIp: bcastCtrl.text.trim().isEmpty
@@ -640,43 +704,136 @@ class _HomeScreenState extends State<HomeScreen> {
       await _store.savePairedHost(updatedHost);
       final hosts = await _store.loadPairedHosts();
       if (mounted) setState(() => _hosts = hosts);
+      unawaited(_refreshAllHosts());
     }
+    tsIpCtrl.dispose();
+    magicDnsCtrl.dispose();
     bcastCtrl.dispose();
     unlockPwCtrl.dispose();
   }
 
   Future<void> _showTailscalePeersSheet() async {
     final snap = await TailscaleCliReader.readStatus();
+    if (mounted) {
+      setState(() => _localTailscale = snap);
+    }
     if (!mounted) return;
     await showModalBottomSheet<void>(
       context: context,
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              snap.available
-                  ? 'Tailscale Tailnet (${snap.selfIp ?? ""})'
-                  : 'Tailscale CLI Not Active',
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 10),
-            if (!snap.available)
-              const Text(
-                'Install and sign in to Tailscale on this device to view peers.',
-                style: TextStyle(color: Colors.white70),
-              )
-            else
-              Flexible(
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: snap.peers.length,
-                  itemBuilder: (_, idx) {
-                    final peer = snap.peers[idx];
-                    return ListTile(
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.hub_outlined,
+                      size: 20,
+                      color: snap.available
+                          ? const Color(0xFF93C5FD)
+                          : PocketDeskTheme.offline,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        snap.available
+                            ? 'Tailscale Active${snap.selfIp != null ? " (${snap.selfIp})" : ""}'
+                            : 'Tailscale VPN Not Detected',
+                        style: const TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Refresh Tailscale Status',
+                      icon: const Icon(Icons.refresh, size: 18),
+                      onPressed: () async {
+                        Navigator.pop(ctx);
+                        await _refreshAllHosts();
+                        if (mounted) _showTailscalePeersSheet();
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  snap.available
+                      ? 'Interface: ${snap.localInterface ?? "tailscale"} · Device-to-device encrypted tailnet ready.'
+                      : 'Turn on the Tailscale app on this device (signed into the same tailnet as your host PC) to connect remotely.',
+                  style: const TextStyle(fontSize: 12.5, color: Colors.white70),
+                ),
+                if (_hosts.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Paired PCs over Tailscale',
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF93C5FD)),
+                  ),
+                  const SizedBox(height: 6),
+                  for (final host in _hosts)
+                    Builder(builder: (_) {
+                      final probe = _probes[host.hostId];
+                      final tsAddr = host.endpoints.tailscaleIp ??
+                          host.endpoints.magicDns;
+                      final tsOnline = probe?.tailscaleReachable == true;
+                      return ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          Icons.circle,
+                          size: 10,
+                          color: tsOnline
+                              ? PocketDeskTheme.online
+                              : (tsAddr != null
+                                  ? PocketDeskTheme.warning
+                                  : PocketDeskTheme.offline),
+                        ),
+                        title: Text(host.name),
+                        subtitle: Text(
+                          tsAddr != null
+                              ? '$tsAddr · ${tsOnline ? "Reachable" : "Checking / Unreachable on port 47989"}'
+                              : 'No Tailscale IP saved yet (open Host Settings to set)',
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                        trailing: tsAddr != null
+                            ? FilledButton.tonal(
+                                onPressed: () {
+                                  Navigator.pop(ctx);
+                                  _connect(host,
+                                      forcePath: ConnectionPath.tailscale);
+                                },
+                                child: const Text('Connect'),
+                              )
+                            : OutlinedButton(
+                                onPressed: () {
+                                  Navigator.pop(ctx);
+                                  _openHostSettings(host);
+                                },
+                                child: const Text('Set IP'),
+                              ),
+                      );
+                    }),
+                ],
+                if (snap.peers.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Tailnet CLI Peers',
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white70),
+                  ),
+                  const SizedBox(height: 4),
+                  for (final peer in snap.peers)
+                    ListTile(
                       dense: true,
+                      contentPadding: EdgeInsets.zero,
                       leading: Icon(
                         Icons.circle,
                         size: 10,
@@ -689,11 +846,11 @@ class _HomeScreenState extends State<HomeScreen> {
                         '${peer.ipv4 ?? ""} · ${peer.dnsName}',
                         style: const TextStyle(fontSize: 12),
                       ),
-                    );
-                  },
-                ),
-              ),
-          ],
+                    ),
+                ],
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -736,12 +893,16 @@ class _HomeScreenState extends State<HomeScreen> {
               icon: const Icon(Icons.view_quilt_outlined),
               onPressed: _openSplitScreenPicker,
             ),
-          if (TailscaleCliReader.isDesktopSupported)
-            IconButton(
-              tooltip: 'Tailscale Peers',
-              icon: const Icon(Icons.hub_outlined),
-              onPressed: _showTailscalePeersSheet,
+          IconButton(
+            tooltip: 'Tailscale Status & Peers',
+            icon: Icon(
+              Icons.hub_outlined,
+              color: _localTailscale?.available == true
+                  ? const Color(0xFF93C5FD)
+                  : null,
             ),
+            onPressed: _showTailscalePeersSheet,
+          ),
           IconButton(
             tooltip: 'Refresh Status',
             icon: const Icon(Icons.refresh),
@@ -832,9 +993,13 @@ class _HomeScreenState extends State<HomeScreen> {
                   final onlineCount = _hosts
                       .where((h) => _probes[h.hostId]?.status == HostStatus.online)
                       .length;
+                  final tsUp = _localTailscale?.available == true;
+                  final tsIp = _localTailscale?.selfIp;
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 2),
-                    child: Row(
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
                       children: [
                         StatusPill(
                           icon: Icons.circle,
@@ -843,7 +1008,21 @@ class _HomeScreenState extends State<HomeScreen> {
                               ? PocketDeskTheme.online
                               : PocketDeskTheme.offline,
                         ),
-                        const SizedBox(width: 8),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: _showTailscalePeersSheet,
+                          child: StatusPill(
+                            icon: Icons.hub_outlined,
+                            label: tsUp
+                                ? (tsIp != null
+                                    ? 'Tailscale · $tsIp'
+                                    : 'Tailscale VPN On')
+                                : 'Tailscale Off',
+                            color: tsUp
+                                ? const Color(0xFF93C5FD)
+                                : PocketDeskTheme.offline,
+                          ),
+                        ),
                         const StatusPill(
                           icon: Icons.verified_user_outlined,
                           label: 'E2EE P2P',
@@ -872,6 +1051,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   status: status,
                   path: path,
                   hasWolProxy: host.wolProxyHostId != null,
+                  tailscaleReady: probe?.tailscaleReachable == true,
                   onConnect: () => _connect(host),
                   onWake: () => _wake(host),
                   overflowMenu: PopupMenuButton<String>(

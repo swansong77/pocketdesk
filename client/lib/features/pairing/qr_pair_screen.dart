@@ -43,6 +43,7 @@ class _QrPairScreenState extends State<QrPairScreen> {
   StreamSubscription<List<DiscoveredLanPeer>>? _lanSub;
   List<DiscoveredLanPeer> _lanPeers = const [];
   List<TailscalePeer> _tsPeers = const [];
+  TailscaleSnapshot? _localTs;
 
   bool _busy = false;
   bool _scanningPeers = false;
@@ -93,13 +94,14 @@ class _QrPairScreenState extends State<QrPairScreen> {
         await disc.startMdnsBrowse().catchError((_) {});
       }
 
-      if (TailscaleCliReader.isDesktopSupported) {
-        final ts = await TailscaleCliReader.readStatus();
-        if (mounted && ts.available) {
-          setState(() {
+      final ts = await TailscaleCliReader.readStatus();
+      if (mounted) {
+        setState(() {
+          _localTs = ts;
+          if (ts.available) {
             _tsPeers = ts.peers.where((p) => p.online).toList();
-          });
-        }
+          }
+        });
       }
     } finally {
       if (mounted) setState(() => _scanningPeers = false);
@@ -378,6 +380,18 @@ class _QrPairScreenState extends State<QrPairScreen> {
                     ],
                   ),
                   const SizedBox(height: 8),
+                  if (_localTs != null) ...[
+                    StatusPill(
+                      icon: Icons.hub_outlined,
+                      label: _localTs!.available
+                          ? 'Tailscale Active${_localTs!.selfIp != null ? " (${_localTs!.selfIp})" : ""}'
+                          : 'Tailscale VPN not active on this device',
+                      color: _localTs!.available
+                          ? const Color(0xFF93C5FD)
+                          : PocketDeskTheme.offline,
+                    ),
+                    const SizedBox(height: 10),
+                  ],
                   if (_lanPeers.isEmpty && _tsPeers.isEmpty)
                     const Text(
                       'Scanning LAN via mDNS… or type the host LAN / Tailscale IP below.',

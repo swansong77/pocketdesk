@@ -27,11 +27,19 @@ class HostProbeResult {
   final HostStatus status;
   final ConnectionPath path;
   final String? activeEndpoint;
+  final bool lanReachable;
+  final String? lanEndpoint;
+  final bool tailscaleReachable;
+  final String? tailscaleEndpoint;
 
   const HostProbeResult({
     required this.status,
     required this.path,
     this.activeEndpoint,
+    this.lanReachable = false,
+    this.lanEndpoint,
+    this.tailscaleReachable = false,
+    this.tailscaleEndpoint,
   });
 }
 
@@ -79,7 +87,8 @@ class DiscoveryService {
     _discovery = null;
   }
 
-  /// Probes LAN endpoints first (fast 500ms timeout), then Tailscale IP / MagicDNS.
+  /// Probes LAN endpoints (fast 500ms timeout) and Tailscale IP / MagicDNS (3.5s DERP/cellular timeout)
+  /// concurrently so both LAN and Tailscale availability are visible at once.
   Future<HostProbeResult> probeHost(PairedHost host) async {
     final lanCandidates = <String>[
       if (_lanPeers.containsKey(host.hostId))
@@ -87,37 +96,123 @@ class DiscoveryService {
       ...host.endpoints.lan,
     ];
 
-    for (final ep in lanCandidates) {
-      final (ip, port) = _splitEndpoint(ep, host.signalingPort);
-      if (await _healthPing(ip, port, const Duration(milliseconds: 500))) {
-        return HostProbeResult(
-          status: HostStatus.online,
-          path: ConnectionPath.lan,
-          activeEndpoint: '$ip:$port',
-        );
-      }
-    }
-
     final tsTargets = <String>[
-      if (host.endpoints.tailscaleIp != null) host.endpoints.tailscaleIp!,
-      if (host.endpoints.magicDns != null) host.endpoints.magicDns!,
+      if (host.endpoints.tailscaleIp != null &&
+          host.endpoints.tailscaleIp!.trim().isNotEmpty)
+        host.endpoints.tailscaleIp!.trim(),
+      if (host.endpoints.magicDns != null &&
+          host.endpoints.magicDns!.trim().isNotEmpty)
+        host.endpoints.magicDns!.trim(),
     ];
 
-    for (final target in tsTargets) {
-      if (await _healthPing(
-          target, host.signalingPort, const Duration(milliseconds: 1200))) {
-        return HostProbeResult(
-          status: HostStatus.online,
-          path: ConnectionPath.tailscale,
-          activeEndpoint: '$target:${host.signalingPort}',
-        );
+    Future<String?> probeLan() async {
+      for (final ep in lanCandidates) {
+        final (ip, port) = _splitEndpoint(ep, host.signalingPort);
+        if (await _healthPing(ip, port, const Duration(milliseconds: 500))) {
+          return '$ip:$port';
+        }
       }
+      return null;
+    }
+
+    Future<String?> probeTailscale() async {
+      for (final target in tsTargets) {
+        final (ip, port) = _splitEndpoint(target, host.signalingPort);
+        if (await _healthPing(ip, port, const Duration(milliseconds: 3500))) {
+          return '$ip:$port';
+        }
+      }
+      return null;
+    }
+
+    final results = await Future.wait<String?>([probeLan(), probeTailscale()]);
+    final lanEp = results[0];
+    final tsEp = results[1];
+
+    if (lanEp != null) {
+      return HostProbeResult(
+        status: HostStatus.online,
+        path: ConnectionPath.lan,
+        activeEndpoint: lanEp,
+        lanReachable: true,
+        lanEndpoint: lanEp,
+        tailscaleReachable: tsEp != null,
+        tailscaleEndpoint: tsEp,
+      );
+    }
+
+    if (tsEp != null) {
+      return HostProbeResult(
+        status: HostStatus.online,
+        path: ConnectionPath.tailscale,
+        activeEndpoint: tsEp,
+        lanReachable: false,
+        tailscaleReachable: true,
+        tailscaleEndpoint: tsEp,
+      );
     }
 
     return const HostProbeResult(
       status: HostStatus.offline,
       path: ConnectionPath.unknown,
     );
+  }
+
+  /// Queries a reachable pinned host for refreshed Tailscale/LAN/MAC metadata.
+  Future<PairedHost?> refreshHostEndpoints(
+      PairedHost host, String endpoint) async {
+    SignalingClient? client;
+    try {
+      final (ip, port) = _splitEndpoint(endpoint, host.signalingPort);
+      client = await SignalingClient.connect(
+        ip,
+        port,
+        timeout: const Duration(milliseconds: 2500),
+      );
+      final info = await client
+          .fetchPairInfo()
+          .timeout(const Duration(milliseconds: 2500));
+      if (info.hostId != host.hostId ||
+          info.ed25519Pub != host.ed25519PubB64) {
+        return null;
+      }
+
+      final nextTsIp = (info.endpoints.tailscaleIp != null &&
+              info.endpoints.tailscaleIp!.trim().isNotEmpty)
+          ? info.endpoints.tailscaleIp!.trim()
+          : host.endpoints.tailscaleIp;
+      final nextMagicDns = (info.endpoints.magicDns != null &&
+              info.endpoints.magicDns!.trim().isNotEmpty)
+          ? info.endpoints.magicDns!.trim()
+          : host.endpoints.magicDns;
+      final mergedLan = <String>{
+        ...host.endpoints.lan,
+        ...info.endpoints.lan,
+      }.toList();
+      final mergedMacs = <String>{
+        ...host.macAddrs,
+        ...info.macAddrs,
+      }.toList();
+
+      final changed = nextTsIp != host.endpoints.tailscaleIp ||
+          nextMagicDns != host.endpoints.magicDns ||
+          mergedLan.length != host.endpoints.lan.length ||
+          mergedMacs.length != host.macAddrs.length;
+      if (!changed) return null;
+
+      return host.copyWith(
+        endpoints: HostEndpoints(
+          lan: mergedLan,
+          tailscaleIp: nextTsIp,
+          magicDns: nextMagicDns,
+        ),
+        macAddrs: mergedMacs,
+      );
+    } catch (_) {
+      return null;
+    } finally {
+      await client?.close();
+    }
   }
 
   Future<bool> _healthPing(String ip, int port, Duration timeout) async {

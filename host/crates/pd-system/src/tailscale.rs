@@ -79,17 +79,44 @@ pub fn parse_tailscale_status_json(raw: &str) -> TailscaleStatus {
     }
 }
 
-pub fn probe_tailscale_status() -> TailscaleStatus {
-    let output = Command::new("tailscale")
-        .args(["status", "--json"])
-        .output();
-    match output {
-        Ok(out) if out.status.success() => {
-            let txt = String::from_utf8_lossy(&out.stdout);
-            parse_tailscale_status_json(&txt)
-        }
-        _ => TailscaleStatus::default(),
+fn tailscale_cli_candidates() -> Vec<&'static str> {
+    #[cfg(target_os = "macos")]
+    {
+        vec![
+            "tailscale",
+            "/usr/local/bin/tailscale",
+            "/opt/homebrew/bin/tailscale",
+            "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+        ]
     }
+    #[cfg(target_os = "windows")]
+    {
+        vec![
+            "tailscale",
+            r"C:\Program Files\Tailscale\tailscale.exe",
+            r"C:\Program Files (x86)\Tailscale\tailscale.exe",
+        ]
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        vec!["tailscale", "/usr/bin/tailscale", "/usr/local/bin/tailscale"]
+    }
+}
+
+pub fn probe_tailscale_status() -> TailscaleStatus {
+    for bin in tailscale_cli_candidates() {
+        let output = Command::new(bin).args(["status", "--json"]).output();
+        if let Ok(out) = output {
+            if out.status.success() {
+                let txt = String::from_utf8_lossy(&out.stdout);
+                let parsed = parse_tailscale_status_json(&txt);
+                if parsed.available || !parsed.peers.is_empty() {
+                    return parsed;
+                }
+            }
+        }
+    }
+    TailscaleStatus::default()
 }
 
 #[cfg(test)]
