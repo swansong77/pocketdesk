@@ -57,6 +57,9 @@ jobs:
         working-directory: client
         run: flutter pub get
 
+      - name: Shell script syntax check
+        run: bash -n scripts/*.sh
+
       - name: Static analysis
         working-directory: client
         run: flutter analyze --no-pub --no-fatal-infos

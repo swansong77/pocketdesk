@@ -8,9 +8,9 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, TRUE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateBitmap, CreateDIBSection, CreateSolidBrush, DeleteObject, DrawTextW,
-    EndPaint, FillRect, GetClientRect, InvalidateRect, SetBkMode, SetTextColor, StretchDIBits,
-    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, DT_CENTER, DT_WORDBREAK, HBITMAP,
-    PAINTSTRUCT, SRCCOPY, TRANSPARENT,
+    EndPaint, FillRect, InvalidateRect, SetBkMode, SetTextColor, StretchDIBits, BITMAPINFO,
+    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, DT_CENTER, DT_WORDBREAK, HBITMAP, PAINTSTRUCT,
+    SRCCOPY, TRANSPARENT,
 };
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
@@ -18,9 +18,9 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-    DestroyIcon, DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW, LoadIconW,
-    MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SetForegroundWindow, ShowWindow,
-    TrackPopupMenu, TranslateMessage, BS_PUSHBUTTON, CW_USEDEFAULT, HICON, ICONINFO,
+    DestroyIcon, DestroyMenu, DispatchMessageW, GetClientRect, GetCursorPos, GetMessageW,
+    LoadIconW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SetForegroundWindow,
+    ShowWindow, TrackPopupMenu, TranslateMessage, BS_PUSHBUTTON, CW_USEDEFAULT, HICON, ICONINFO,
     IDI_APPLICATION, MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING,
     MF_UNCHECKED, MSG, SW_HIDE, SW_SHOWNORMAL, TPM_BOTTOMALIGN, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE,
     WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_PAINT, WM_RBUTTONUP, WNDCLASSEXW,
@@ -479,13 +479,14 @@ unsafe extern "system" fn qr_wnd_proc(
                     st.host_name, st.port, st.lan_summary, st.tailscale_summary
                 );
                 let mut wide = to_wide_null(&info);
+                let text_len = wide.len().saturating_sub(1);
                 let mut txt_rc = RECT {
                     left: 20,
                     top: 300,
                     right: 356,
                     bottom: 392,
                 };
-                let _ = DrawTextW(hdc, &mut wide[..wide.len() - 1], &mut txt_rc, DT_CENTER | DT_WORDBREAK);
+                let _ = DrawTextW(hdc, &mut wide[..text_len], &mut txt_rc, DT_CENTER | DT_WORDBREAK);
             }
             let _ = EndPaint(hwnd, &ps);
             LRESULT(0)

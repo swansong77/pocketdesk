@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Unified test runner for PocketDesk (Rust host + Flutter client).
 # Usage:
-#   ./scripts/run-tests.sh [--host-only] [--client-only] [--cross] [--update-goldens]
+#   ./scripts/run-tests.sh [--host-only] [--client-only] [--cross] [--no-cross] [--update-goldens]
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOST_DIR="$ROOT_DIR/host"
@@ -11,7 +11,7 @@ CLIENT_DIR="$ROOT_DIR/client"
 
 RUN_HOST=1
 RUN_CLIENT=1
-RUN_CROSS=0
+RUN_CROSS="auto"
 UPDATE_GOLDENS=0
 
 while [[ $# -gt 0 ]]; do
@@ -19,6 +19,7 @@ while [[ $# -gt 0 ]]; do
     --host-only)      RUN_CLIENT=0; shift ;;
     --client-only)    RUN_HOST=0; shift ;;
     --cross)          RUN_CROSS=1; shift ;;
+    --no-cross)       RUN_CROSS=0; shift ;;
     --update-goldens) UPDATE_GOLDENS=1; shift ;;
     -h|--help)
       sed -n '4,6p' "$0" | sed 's/^# \{0,1\}//'
@@ -46,15 +47,27 @@ if [[ "$RUN_HOST" -eq 1 ]]; then
     echo "Error: cargo not found." >&2
     exit 1
   fi
+  echo "==> [Host] Checking shell script syntax..."
+  bash -n "$ROOT_DIR"/scripts/*.sh
+
   echo "==> [Host] Running cargo test --workspace..."
   "$CARGO_BIN" test --manifest-path "$HOST_DIR/Cargo.toml" --workspace
 
   echo "==> [Host] Running pd-agent --setup-check..."
   "$CARGO_BIN" run --manifest-path "$HOST_DIR/Cargo.toml" -p pd-agent -- --setup-check
 
+  RUSTUP_BIN="${RUSTUP_BIN:-$(dirname "$CARGO_BIN")/rustup}"
+  if [[ "$RUN_CROSS" == "auto" && -x "$RUSTUP_BIN" ]]; then
+    if "$RUSTUP_BIN" target list --installed 2>/dev/null | grep -q "x86_64-pc-windows-gnu"; then
+      RUN_CROSS=1
+    else
+      RUN_CROSS=0
+    fi
+  fi
+
   if [[ "$RUN_CROSS" -eq 1 ]]; then
-    echo "==> [Host] Cross-checking x86_64-pc-windows-gnu workspace..."
-    "$CARGO_BIN" check --manifest-path "$HOST_DIR/Cargo.toml" --target x86_64-pc-windows-gnu --workspace
+    echo "==> [Host] Cross-checking x86_64-pc-windows-gnu workspace (bins + tests)..."
+    "$CARGO_BIN" check --manifest-path "$HOST_DIR/Cargo.toml" --target x86_64-pc-windows-gnu --workspace --tests
 
     echo "==> [Host] Cross-checking x86_64-unknown-linux-gnu platform crates..."
     "$CARGO_BIN" check --manifest-path "$HOST_DIR/Cargo.toml" --target x86_64-unknown-linux-gnu \

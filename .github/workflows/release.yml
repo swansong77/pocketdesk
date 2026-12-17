@@ -110,7 +110,6 @@ jobs:
 
   build-macos-client:
     name: macOS Client App
-    needs: [build-host]
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -187,7 +186,6 @@ jobs:
 
   build-ios-unsigned-ipa:
     name: iOS Client Unsigned IPA ($0)
-    needs: [build-macos-client]
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4

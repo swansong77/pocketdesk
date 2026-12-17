@@ -287,13 +287,15 @@ async fn main() -> Result<()> {
             (Some(ip), None) => ip.clone(),
             _ => "Not connected".into(),
         };
-        let preferred_address = ts
-            .self_dns_name
-            .clone()
-            .or_else(|| ts.self_ip.clone())
-            .or_else(|| lan_ips.first().cloned())
-            .unwrap_or_else(|| "127.0.0.1".into());
-        let preferred_address = format!("{preferred_address}:{}", cli.port);
+        let _preferred_address = format!(
+            "{}:{}",
+            ts.self_dns_name
+                .clone()
+                .or_else(|| ts.self_ip.clone())
+                .or_else(|| lan_ips.first().cloned())
+                .unwrap_or_else(|| "127.0.0.1".into()),
+            cli.port
+        );
 
         let qr_state = state.clone();
         let qr_identity = identity.clone();
@@ -311,7 +313,7 @@ async fn main() -> Result<()> {
                 port: cli.port,
                 lan_summary,
                 tailscale_summary,
-                preferred_address,
+                preferred_address: _preferred_address,
                 generate_qr,
                 show_qr_on_start: !cli.background,
                 shutdown_tx: notify,

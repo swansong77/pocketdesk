@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result};
 
 #[cfg(target_os = "macos")]
 const MACOS_AGENT_LABEL: &str = "dev.pocketdesk.agent";
@@ -111,6 +111,7 @@ fn find_macos_app_bundle_exe() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
@@ -259,6 +260,7 @@ fn quote_systemd_arg(arg: &str) -> String {
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn port_is_free(port: u16) -> bool {
     std::net::TcpListener::bind(("0.0.0.0", port)).is_ok()
 }
@@ -347,7 +349,7 @@ pub fn toggle_from_tray(port: u16) -> Result<AutostartStatus> {
 
 #[cfg(target_os = "macos")]
 fn macos_user_plist_path() -> Result<PathBuf> {
-    let home = home_dir().ok_or_else(|| anyhow!("HOME is not set"))?;
+    let home = home_dir().ok_or_else(|| anyhow::anyhow!("HOME is not set"))?;
     Ok(home
         .join("Library/LaunchAgents")
         .join(format!("{MACOS_AGENT_LABEL}.plist")))
@@ -417,7 +419,7 @@ fn macos_enable(opts: &AutostartOptions, start_now: bool) -> Result<AutostartSta
         PathBuf::from("/Library/Logs/PocketDesk")
     } else {
         home_dir()
-            .ok_or_else(|| anyhow!("HOME is not set"))?
+            .ok_or_else(|| anyhow::anyhow!("HOME is not set"))?
             .join("Library/Logs/PocketDesk")
     };
     std::fs::create_dir_all(&log_dir)?;
@@ -501,7 +503,7 @@ fn macos_disable(stop_now: bool) -> Result<()> {
 
 #[cfg(target_os = "linux")]
 fn linux_user_unit_path() -> Result<PathBuf> {
-    let home = home_dir().ok_or_else(|| anyhow!("HOME is not set"))?;
+    let home = home_dir().ok_or_else(|| anyhow::anyhow!("HOME is not set"))?;
     let config_dir = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config"));
@@ -515,7 +517,7 @@ fn linux_system_unit_path() -> PathBuf {
 
 #[cfg(target_os = "linux")]
 fn linux_xdg_desktop_path() -> Result<PathBuf> {
-    let home = home_dir().ok_or_else(|| anyhow!("HOME is not set"))?;
+    let home = home_dir().ok_or_else(|| anyhow::anyhow!("HOME is not set"))?;
     let config_dir = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config"));
