@@ -95,6 +95,10 @@ struct Cli {
     #[arg(long)]
     export_icon: Option<std::path::PathBuf>,
 
+    /// Write current process OS permission checks as JSON to the given file path and exit
+    #[arg(long)]
+    probe_permissions_file: Option<std::path::PathBuf>,
+
     /// Run under Windows Service Control Manager (Session 0 lock-screen/UAC support)
     #[arg(long)]
     service: bool,
@@ -224,6 +228,24 @@ async fn main() -> Result<()> {
             let badge = if perm.granted { "PASS" } else { "ACTION NEEDED" };
             println!("  [{badge}] {} — {}", perm.title, perm.details);
         }
+        if cli.probe_permissions_file.is_none()
+            && !cli.setup_check
+            && !cli.serve
+            && !cli.print_qr
+            && !cli.headless_proxy
+        {
+            return Ok(());
+        }
+    }
+
+    if let Some(perm_path) = &cli.probe_permissions_file {
+        let perms = check_host_permissions();
+        if let Some(parent) = perm_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)?;
+            }
+        }
+        std::fs::write(perm_path, serde_json::to_string_pretty(&perms)?)?;
         if !cli.setup_check && !cli.serve && !cli.print_qr && !cli.headless_proxy {
             return Ok(());
         }
@@ -251,6 +273,7 @@ async fn main() -> Result<()> {
         && !cli.print_qr
         && !cli.setup_check
         && !cli.request_permissions
+        && cli.probe_permissions_file.is_none()
         && !cli.tray
         && !cli.enable_autostart
         && !cli.disable_autostart

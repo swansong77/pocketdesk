@@ -70,13 +70,14 @@ struct MacTrayState {
     current_qr_json: String,
     shutdown_tx: Arc<tokio::sync::Notify>,
     app: Id,
-    _status_item: Id,
+    status_item: Id,
     dock_menu: Id,
     perm_menu_item: Id,
     autostart_menu_item: Id,
     dock_autostart_item: Id,
     qr_window: Id,
     qr_image_view: Id,
+    info_label: Id,
 }
 
 unsafe impl Send for MacTrayState {}
@@ -197,19 +198,81 @@ unsafe fn copy_to_pasteboard(text: &str) {
     }
 }
 
-fn format_permissions_label() -> String {
+fn current_perm_flags() -> (bool, bool) {
     let perms = check_host_permissions();
     let screen = perms
         .iter()
         .find(|p| p.id == "screen_recording")
-        .map(|p| if p.granted { "OK" } else { "Needed" })
-        .unwrap_or("?");
+        .map(|p| p.granted)
+        .unwrap_or(false);
     let ax = perms
         .iter()
         .find(|p| p.id == "accessibility")
-        .map(|p| if p.granted { "OK" } else { "Needed" })
-        .unwrap_or("?");
-    format!("Permissions: Screen {screen} · Control {ax}")
+        .map(|p| p.granted)
+        .unwrap_or(false);
+    (screen, ax)
+}
+
+fn format_permissions_label() -> String {
+    let (screen_ok, ax_ok) = current_perm_flags();
+    let screen = if screen_ok { "OK" } else { "Needed" };
+    let ax = if ax_ok { "OK" } else { "Needed" };
+    if screen_ok && ax_ok {
+        format!("Permissions: Screen {screen} · Control {ax}")
+    } else {
+        format!("⚠ Permissions: Screen {screen} · Control {ax}")
+    }
+}
+
+fn format_qr_info_text(host_name: &str, port: u16, lan: &str, ts: &str) -> String {
+    let (screen_ok, ax_ok) = current_perm_flags();
+    if screen_ok && ax_ok {
+        format!(
+            "Host: {host_name} (:{port})\nLAN: {lan}\nTailscale: {ts}\nQR expires every 5 minutes"
+        )
+    } else {
+        format!(
+            "Host: {host_name} (:{port}) · ⚠ Grant Permissions\nLAN: {lan}\nTailscale: {ts}\nEnable Screen Recording & Control, then Restart Host"
+        )
+    }
+}
+
+unsafe fn refresh_permissions_ui() {
+    let Some(st_arc) = TRAY_STATE.get() else {
+        return;
+    };
+    let (status_item, perm_item, info_label, info_text) = {
+        let st = st_arc.lock().expect("tray state lock");
+        (
+            st.status_item,
+            st.perm_menu_item,
+            st.info_label,
+            format_qr_info_text(&st.host_name, st.port, &st.lan_summary, &st.tailscale_summary),
+        )
+    };
+    let (screen_ok, ax_ok) = current_perm_flags();
+    if !perm_item.is_null() {
+        msg_void_id(perm_item, sel("setTitle:"), ns_str(&format_permissions_label()));
+    }
+    if !info_label.is_null() {
+        msg_void_id(info_label, sel("setStringValue:"), ns_str(&info_text));
+    }
+    if !status_item.is_null() {
+        let button = msg0(status_item, sel("button"));
+        if !button.is_null() {
+            if screen_ok && ax_ok {
+                msg_void_id(button, sel("setTitle:"), ns_str(""));
+                msg_void_id(button, sel("setToolTip:"), ns_str("PocketDesk Host · Ready"));
+            } else {
+                msg_void_id(button, sel("setTitle:"), ns_str(" !"));
+                msg_void_id(
+                    button,
+                    sel("setToolTip:"),
+                    ns_str("PocketDesk Host — Screen Recording or Accessibility Permission Needed"),
+                );
+            }
+        }
+    }
 }
 
 unsafe fn refresh_qr_image_and_show(show_window: bool) {
@@ -285,9 +348,11 @@ unsafe fn build_qr_window(state_arc: &Arc<Mutex<MacTrayState>>) {
     msg_void_id(content, sel("addSubview:"), img_view);
 
     // Host / Network info label
-    let info_text = format!(
-        "Host: {} (:{})\nLAN: {}\nTailscale: {}\nQR expires every 5 minutes",
-        st.host_name, st.port, st.lan_summary, st.tailscale_summary
+    let info_text = format_qr_info_text(
+        &st.host_name,
+        st.port,
+        &st.lan_summary,
+        &st.tailscale_summary,
     );
     let info_lbl = msg1(cls("NSTextField"), sel("labelWithString:"), ns_str(&info_text));
     msg_void_rect(
@@ -346,15 +411,20 @@ unsafe fn build_qr_window(state_arc: &Arc<Mutex<MacTrayState>>) {
 
     let _ = msg0(win, sel("retain"));
     let _ = msg0(img_view, sel("retain"));
+    let _ = msg0(info_lbl, sel("retain"));
 
     drop(st);
     let mut st_mut = state_arc.lock().expect("tray state lock");
     st_mut.qr_window = win;
     st_mut.qr_image_view = img_view;
+    st_mut.info_label = info_lbl;
 }
 
 extern "C" fn on_show_qr(_self: Id, _cmd: Sel, _sender: Id) {
-    unsafe { refresh_qr_image_and_show(true) };
+    unsafe {
+        refresh_permissions_ui();
+        refresh_qr_image_and_show(true);
+    }
 }
 
 extern "C" fn on_refresh_qr(_self: Id, _cmd: Sel, _sender: Id) {
@@ -396,13 +466,52 @@ extern "C" fn on_request_perms(_self: Id, _cmd: Sel, _sender: Id) {
             .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
             .spawn();
     }
-    if let Some(st_arc) = TRAY_STATE.get() {
-        let item = st_arc.lock().expect("tray state lock").perm_menu_item;
-        if !item.is_null() {
-            let label = format_permissions_label();
-            unsafe { msg_void_id(item, sel("setTitle:"), ns_str(&label)) };
-        }
+    unsafe { refresh_permissions_ui() };
+}
+
+extern "C" fn on_reset_and_request_perms(_self: Id, _cmd: Sel, _sender: Id) {
+    let (screen_ok, ax_ok) = current_perm_flags();
+    if !screen_ok {
+        let _ = std::process::Command::new("tccutil")
+            .args(["reset", "ScreenCapture", "dev.pocketdesk.host"])
+            .output();
     }
+    if !ax_ok {
+        let _ = std::process::Command::new("tccutil")
+            .args(["reset", "Accessibility", "dev.pocketdesk.host"])
+            .output();
+    }
+    on_request_perms(_self, _cmd, _sender);
+}
+
+extern "C" fn on_restart_host(_self: Id, _cmd: Sel, _sender: Id) {
+    let uid = std::process::Command::new("id")
+        .arg("-u")
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "501".to_string());
+
+    if autostart::status().enabled {
+        let _ = std::process::Command::new("launchctl")
+            .args(["kickstart", "-k", &format!("gui/{uid}/dev.pocketdesk.agent")])
+            .spawn();
+        return;
+    }
+
+    if let Ok(exe) = autostart::resolve_preferred_executable() {
+        let target = exe
+            .to_str()
+            .and_then(|s| s.split(".app/Contents/MacOS/").next().map(|b| format!("{b}.app")))
+            .unwrap_or_else(|| exe.display().to_string());
+        let escaped = target.replace('\'', "'\\''");
+        let _ = std::process::Command::new("sh")
+            .args(["-c", &format!("sleep 0.5 && open -n '{escaped}'")])
+            .spawn();
+    }
+    on_quit(_self, _cmd, _sender);
 }
 
 extern "C" fn on_open_accessibility(_self: Id, _cmd: Sel, _sender: Id) {
@@ -468,6 +577,10 @@ extern "C" fn app_dock_menu(_self: Id, _cmd: Sel, _app: Id) -> Id {
     std::ptr::null_mut()
 }
 
+extern "C" fn menu_will_open(_self: Id, _cmd: Sel, _menu: Id) {
+    unsafe { refresh_permissions_ui() };
+}
+
 unsafe fn register_objc_classes() {
     CLASSES_REGISTERED.get_or_init(|| {
         let ns_object = cls("NSObject");
@@ -483,9 +596,11 @@ unsafe fn register_objc_classes() {
         class_addMethod(target_cls, sel("onCopyQr:"), on_copy_qr as *const c_void, c_types_v.as_ptr());
         class_addMethod(target_cls, sel("onCopyAddress:"), on_copy_address as *const c_void, c_types_v.as_ptr());
         class_addMethod(target_cls, sel("onRequestPerms:"), on_request_perms as *const c_void, c_types_v.as_ptr());
+        class_addMethod(target_cls, sel("onResetAndRequestPerms:"), on_reset_and_request_perms as *const c_void, c_types_v.as_ptr());
         class_addMethod(target_cls, sel("onOpenAccessibility:"), on_open_accessibility as *const c_void, c_types_v.as_ptr());
         class_addMethod(target_cls, sel("onOpenScreenRecording:"), on_open_screen_recording as *const c_void, c_types_v.as_ptr());
         class_addMethod(target_cls, sel("onToggleAutostart:"), on_toggle_autostart as *const c_void, c_types_v.as_ptr());
+        class_addMethod(target_cls, sel("onRestartHost:"), on_restart_host as *const c_void, c_types_v.as_ptr());
         class_addMethod(target_cls, sel("onQuit:"), on_quit as *const c_void, c_types_v.as_ptr());
         objc_registerClassPair(target_cls);
 
@@ -508,6 +623,12 @@ unsafe fn register_objc_classes() {
             sel("applicationDockMenu:"),
             app_dock_menu as *const c_void,
             c_types_id.as_ptr(),
+        );
+        class_addMethod(
+            del_cls,
+            sel("menuWillOpen:"),
+            menu_will_open as *const c_void,
+            c_types_v.as_ptr(),
         );
         objc_registerClassPair(del_cls);
     });
@@ -564,6 +685,7 @@ pub fn run_macos_tray(cb: MacTrayCallbacks) -> Result<()> {
         // Main status bar menu
         let menu = msg0(msg0(cls("NSMenu"), sel("alloc")), sel("init"));
         msg_void_bool(menu, sel("setAutoenablesItems:"), 0);
+        msg_void_id(menu, sel("setDelegate:"), delegate);
 
         add_menu_item(menu, &format!("PocketDesk Host · {} (: {})", cb.host_name, cb.port), None, std::ptr::null_mut());
         add_menu_item(menu, &format!("LAN: {}", cb.lan_summary), None, std::ptr::null_mut());
@@ -589,10 +711,12 @@ pub fn run_macos_tray(cb: MacTrayCallbacks) -> Result<()> {
 
         msg_void_id(menu, sel("addItem:"), msg0(cls("NSMenuItem"), sel("separatorItem")));
         add_menu_item(menu, "Request / Refresh Permissions…", Some("onRequestPerms:"), target);
+        add_menu_item(menu, "Reset Stale Permissions & Open Settings…", Some("onResetAndRequestPerms:"), target);
         add_menu_item(menu, "Open Accessibility Settings…", Some("onOpenAccessibility:"), target);
         add_menu_item(menu, "Open Screen Recording Settings…", Some("onOpenScreenRecording:"), target);
 
         msg_void_id(menu, sel("addItem:"), msg0(cls("NSMenuItem"), sel("separatorItem")));
+        add_menu_item(menu, "Restart Host Service", Some("onRestartHost:"), target);
         add_menu_item(menu, "Quit PocketDesk Host", Some("onQuit:"), target);
 
         msg_void_id(status_item, sel("setMenu:"), menu);
@@ -632,17 +756,24 @@ pub fn run_macos_tray(cb: MacTrayCallbacks) -> Result<()> {
             current_qr_json: String::new(),
             shutdown_tx: cb.shutdown_tx,
             app,
-            _status_item: status_item,
+            status_item,
             dock_menu,
             perm_menu_item: perm_item,
             autostart_menu_item: autostart_item,
             dock_autostart_item,
             qr_window: std::ptr::null_mut(),
             qr_image_view: std::ptr::null_mut(),
+            info_label: std::ptr::null_mut(),
         }));
         let _ = TRAY_STATE.set(Arc::clone(&state_arc));
 
+        let (screen_ok, ax_ok) = current_perm_flags();
+        if !screen_ok || !ax_ok {
+            let _ = request_host_permissions();
+        }
+
         build_qr_window(&state_arc);
+        refresh_permissions_ui();
         refresh_qr_image_and_show(cb.show_qr_on_start);
 
         let _ = msg0(app, sel("run"));

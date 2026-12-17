@@ -463,8 +463,8 @@ wrap_macos_host_app() {
   <key>CFBundleIdentifier</key><string>dev.pocketdesk.host</string>
   <key>CFBundleName</key><string>PocketDesk Host</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.9</string>
-  <key>CFBundleVersion</key><string>10</string>
+  <key>CFBundleShortVersionString</key><string>0.1.10</string>
+  <key>CFBundleVersion</key><string>11</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSScreenCaptureUsageDescription</key><string>PocketDesk Host captures your Mac screen to stream directly to your paired devices.</string>
   <key>NSLocalNetworkUsageDescription</key><string>PocketDesk Host advertises and accepts direct LAN connections from your paired devices.</string>
@@ -507,21 +507,90 @@ EOF
   ok "Wrapped macOS Host app bundle: $app_dir"
 }
 
+probe_macos_app_permissions() {
+  local app_dir="$APPS_DIR/PocketDesk Host.app"
+  if [[ "$OS_RAW" != "Darwin" || ! -d "$app_dir" ]]; then
+    return 1
+  fi
+  local tmp_perm
+  tmp_perm="$(mktemp)"
+  rm -f "$tmp_perm"
+  open -W -n -g "$app_dir" --args --probe-permissions-file "$tmp_perm" >/dev/null 2>&1 || true
+  if [[ -s "$tmp_perm" ]]; then
+    cat "$tmp_perm"
+    rm -f "$tmp_perm"
+    return 0
+  fi
+  rm -f "$tmp_perm"
+  return 1
+}
+
+parse_perm_json_flags() {
+  python3 -c '
+import json, sys
+items = json.loads(sys.argv[1])
+by_id = {x.get("id"): bool(x.get("granted")) for x in items}
+print("screen=" + ("1" if by_id.get("screen_recording") else "0"))
+print("ax=" + ("1" if by_id.get("accessibility") else "0"))
+' "$1" 2>/dev/null || true
+}
+
 guide_macos_permissions() {
   if [[ "$OS_RAW" != "Darwin" ]]; then
     return 0
   fi
-  "$PREFIX/pd-agent" --request-permissions >/dev/null 2>&1 || true
-  local check_out
-  check_out="$("$PREFIX/pd-agent" --setup-check 2>/dev/null || true)"
-  if printf '%s' "$check_out" | grep -q "ACTION NEEDED"; then
-    warn "macOS requires Screen Recording & Accessibility approval:"
-    echo "       • If running from Terminal: add your Terminal app (Terminal.app / iTerm.app) in System Settings."
-    echo "       • If running PocketDesk Host.app / background service: click '+' and pick '$APPS_DIR/PocketDesk Host.app'."
-    if confirm "Open macOS System Settings -> Privacy & Security now?"; then
-      open "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture" >/dev/null 2>&1 || true
-      open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" >/dev/null 2>&1 || true
+  local app_dir="$APPS_DIR/PocketDesk Host.app"
+  local perm_json="" screen_ok="0" ax_ok="0"
+
+  if perm_json="$(probe_macos_app_permissions)"; then
+    local parsed
+    parsed="$(parse_perm_json_flags "$perm_json")"
+    screen_ok="$(printf '%s\n' "$parsed" | awk -F= '$1=="screen"{print $2}')"
+    ax_ok="$(printf '%s\n' "$parsed" | awk -F= '$1=="ax"{print $2}')"
+  else
+    "$PREFIX/pd-agent" --request-permissions >/dev/null 2>&1 || true
+    local check_out
+    check_out="$("$PREFIX/pd-agent" --setup-check 2>/dev/null || true)"
+    if ! printf '%s' "$check_out" | grep -q "ACTION NEEDED"; then
+      screen_ok="1"
+      ax_ok="1"
     fi
+  fi
+
+  if [[ "$screen_ok" == "1" && "$ax_ok" == "1" ]]; then
+    ok "PocketDesk Host.app has Screen Recording & Accessibility permissions."
+    return 0
+  fi
+
+  warn "PocketDesk Host.app needs macOS Screen Recording / Accessibility approval."
+  echo "       (Updating an ad-hoc macOS app invalidates its previous System Settings approval.)"
+  if [[ -d "$app_dir" ]]; then
+    if [[ "$screen_ok" != "1" ]]; then
+      tccutil reset ScreenCapture dev.pocketdesk.host >/dev/null 2>&1 || true
+    fi
+    if [[ "$ax_ok" != "1" ]]; then
+      tccutil reset Accessibility dev.pocketdesk.host >/dev/null 2>&1 || true
+    fi
+    open -W -n -g "$app_dir" --args --request-permissions >/dev/null 2>&1 || true
+  fi
+  echo "       • Enable '$app_dir' in System Settings -> Privacy & Security:"
+  [[ "$screen_ok" != "1" ]] && echo "         - Screen & System Audio Recording"
+  [[ "$ax_ok" != "1" ]] && echo "         - Accessibility"
+
+  if confirm "Open macOS System Settings -> Privacy & Security now?"; then
+    [[ "$screen_ok" != "1" ]] && open "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture" >/dev/null 2>&1 || true
+    [[ "$ax_ok" != "1" ]] && open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" >/dev/null 2>&1 || true
+  fi
+
+  if [[ -t 0 && "$AUTO_YES" -eq 0 ]]; then
+    read -r -p "After enabling PocketDesk Host.app in System Settings, press Enter to restart the host service..." _pause || true
+    local uid
+    uid="$(id -u)"
+    if [[ -f "$HOME/Library/LaunchAgents/dev.pocketdesk.agent.plist" ]]; then
+      launchctl kickstart -k "gui/$uid/dev.pocketdesk.agent" >/dev/null 2>&1 || true
+    fi
+  else
+    echo "       • Once enabled, click 'Restart Host Service' in the PocketDesk Menu Bar icon (or re-run setup)."
   fi
 }
 
@@ -705,6 +774,24 @@ print(f"       State={state} IP={ip4} MagicDNS={dns} OnlinePeers={len(peers)}")
   fi
 
   if [[ "$OS_RAW" == "Darwin" ]]; then
+    local app_perm_json=""
+    if app_perm_json="$(probe_macos_app_permissions)"; then
+      local parsed app_sc app_ax
+      parsed="$(parse_perm_json_flags "$app_perm_json")"
+      app_sc="$(printf '%s\n' "$parsed" | awk -F= '$1=="screen"{print $2}')"
+      app_ax="$(printf '%s\n' "$parsed" | awk -F= '$1=="ax"{print $2}')"
+      if [[ "$app_sc" == "1" ]]; then
+        ok "PocketDesk Host.app Screen Recording: PASS"
+      else
+        warn "PocketDesk Host.app Screen Recording: ACTION NEEDED (enable '$APPS_DIR/PocketDesk Host.app', then Restart Host Service)"
+      fi
+      if [[ "$app_ax" == "1" ]]; then
+        ok "PocketDesk Host.app Accessibility: PASS"
+      else
+        warn "PocketDesk Host.app Accessibility: ACTION NEEDED (enable '$APPS_DIR/PocketDesk Host.app', then Restart Host Service)"
+      fi
+    fi
+
     if [[ -d "$APPS_DIR/PocketDesk.app" ]]; then
       ok "Desktop client: $APPS_DIR/PocketDesk.app"
     elif [[ -d "/Applications/PocketDesk.app" ]]; then
