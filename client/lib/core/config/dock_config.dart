@@ -569,3 +569,24 @@ const List<DockItem> presetShortcuts = [
     keys: ['ControlLeft', 'MetaLeft', 'ArrowRight'],
   ),
 ];
+
+/// Translates built-in Windows/PC preset shortcuts to macOS equivalents when connected to a macOS host.
+List<String> resolvePresetKeysForHost(DockItem item, {required bool isMacHost}) {
+  if (!isMacHost) return item.keys;
+  return switch (item.id) {
+    'preset_copy' => const ['MetaLeft', 'KeyC'],
+    'preset_paste' => const ['MetaLeft', 'KeyV'],
+    'preset_undo' => const ['MetaLeft', 'KeyZ'],
+    'preset_redo' => const ['MetaLeft', 'ShiftLeft', 'KeyZ'],
+    'preset_alt_tab' => const ['MetaLeft', 'Tab'],
+    'preset_win_tab' => const ['ControlLeft', 'ArrowUp'],
+    'preset_task_mgr' => const ['AltLeft', 'MetaLeft', 'Escape'],
+    'preset_show_desktop' => const ['F11'],
+    'preset_screenshot' => const ['MetaLeft', 'ShiftLeft', 'Digit4'],
+    'preset_lock' => const ['ControlLeft', 'MetaLeft', 'KeyQ'],
+    'preset_close' => const ['MetaLeft', 'KeyW'],
+    'preset_vdesktop_left' => const ['ControlLeft', 'ArrowLeft'],
+    'preset_vdesktop_right' => const ['ControlLeft', 'ArrowRight'],
+    _ => item.keys,
+  };
+}

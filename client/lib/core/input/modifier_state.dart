@@ -3,16 +3,18 @@ enum StickyState { off, armed, locked }
 enum ModifierKey { ctrl, alt, shift, meta }
 
 extension ModifierKeyWire on ModifierKey {
-  String get label {
+  String get label => labelForHost(isMacHost: false);
+
+  String labelForHost({bool isMacHost = false}) {
     switch (this) {
       case ModifierKey.ctrl:
         return 'Ctrl';
       case ModifierKey.alt:
-        return 'Alt';
+        return isMacHost ? 'Opt' : 'Alt';
       case ModifierKey.shift:
         return 'Shift';
       case ModifierKey.meta:
-        return 'Win';
+        return isMacHost ? 'Cmd' : 'Win';
     }
   }
 

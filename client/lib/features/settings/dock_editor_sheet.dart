@@ -87,7 +87,7 @@ class _DockEditorSheetState extends State<DockEditorSheet>
             autofocus: true,
             onKeyEvent: (evt) {
               if (evt is KeyDownEvent) {
-                final dom = KeyboardBridge.logicalKeyToDomCode(evt.logicalKey);
+                final dom = KeyboardBridge.eventToDomCode(evt);
                 if (dom != null && !recordedKeys.contains(dom)) {
                   setDialogState(() => recordedKeys.add(dom));
                 }

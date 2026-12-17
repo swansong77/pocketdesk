@@ -3,13 +3,13 @@ import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../../app/theme.dart';
-import '../../core/input/keyboard_bridge.dart';
 import '../../core/input/modifier_state.dart';
 import '../../core/input/remote_pointer_helper.dart';
 import '../../core/input/trackpad_controller.dart';
 import '../../core/protocol/identity_store.dart';
 import '../../core/protocol/models.dart';
 import '../../core/transport/webrtc_session.dart';
+import 'soft_keyboard_bar.dart';
 import 'split_screen_coordinator.dart';
 
 class MultiSessionScreen extends StatefulWidget {
@@ -35,6 +35,8 @@ class _MultiSessionScreenState extends State<MultiSessionScreen> {
   final Map<String, RemotePointerDispatcher> _dispatchers = {};
   final Map<String, String> _statuses = {};
   final StickyModifierController _modifiers = StickyModifierController();
+  late final RemoteKeyboardController _keyboardCtrl =
+      RemoteKeyboardController(modifiers: _modifiers);
   final FocusNode _keyboardFocus = FocusNode();
   PointerInputMode _inputMode = PointerInputMode.trackpad;
   bool _showKeyboard = false;
@@ -211,6 +213,7 @@ class _MultiSessionScreenState extends State<MultiSessionScreen> {
   @override
   void dispose() {
     _keyboardFocus.dispose();
+    _keyboardCtrl.dispose();
     for (final s in _sessions.values) {
       s.dispose();
     }
@@ -229,16 +232,12 @@ class _MultiSessionScreenState extends State<MultiSessionScreen> {
         focusNode: _keyboardFocus,
         autofocus: true,
         onKeyEvent: (event) {
-          final domCode = KeyboardBridge.logicalKeyToDomCode(event.logicalKey);
-          if (domCode == null) return;
-          if (event is KeyDownEvent || event is KeyUpEvent) {
-            _focusedSession?.sendInput({
-              'type': 'key_event',
-              'code': domCode,
-              'down': event is KeyDownEvent,
-              'modifiers': _modifiers.activeBitMask,
-            });
-          }
+          final focused = _focusedSession;
+          if (focused == null) return;
+          _keyboardCtrl.handlePhysicalKeyEvent(
+            event,
+            emit: focused.sendInput,
+          );
         },
         child: SafeArea(
           child: Stack(
@@ -257,36 +256,11 @@ class _MultiSessionScreenState extends State<MultiSessionScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (_showKeyboard) ...[
-                      Card(
-                        color: const Color(0xD9151821),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 6),
-                          child: SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
-                              children: [
-                                for (final mod in ModifierKey.values)
-                                  Padding(
-                                    padding: const EdgeInsets.only(right: 6),
-                                    child: ChoiceChip(
-                                      label: Text(mod.label),
-                                      selected: _modifiers.stateOf(mod) !=
-                                          StickyState.off,
-                                      onSelected: (_) {
-                                        for (final evt
-                                            in _modifiers.toggle(mod)) {
-                                          _focusedSession?.sendInput(evt);
-                                        }
-                                        setState(() {});
-                                      },
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
+                    if (_showKeyboard && _focusedSession != null) ...[
+                      SoftKeyboardBar(
+                        controller: _keyboardCtrl,
+                        emit: _focusedSession!.sendInput,
+                        onStateChanged: () => setState(() {}),
                       ),
                       const SizedBox(height: 6),
                     ],

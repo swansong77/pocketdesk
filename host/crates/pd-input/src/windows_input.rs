@@ -19,7 +19,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_OEM_PERIOD, VK_OEM_PLUS, VK_P, VK_PRIOR, VK_Q, VK_R, VK_RCONTROL, VK_RETURN, VK_RIGHT,
     VK_RMENU, VK_RSHIFT, VK_RWIN, VK_S, VK_SPACE, VK_T, VK_TAB, VK_U, VK_UP, VK_V,
     VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP, VK_W, VK_X,
-    VK_Y, VK_Z,
+    VK_Y, VK_Z, VK_ADD, VK_APPS, VK_DECIMAL, VK_DIVIDE, VK_MULTIPLY, VK_NUMLOCK,
+    VK_NUMPAD0, VK_NUMPAD1, VK_NUMPAD2, VK_NUMPAD3, VK_NUMPAD4, VK_NUMPAD5,
+    VK_NUMPAD6, VK_NUMPAD7, VK_NUMPAD8, VK_NUMPAD9, VK_PAUSE, VK_SCROLL,
+    VK_SNAPSHOT, VK_SUBTRACT,
 };
 
 use crate::{InputError, InputInjector};
@@ -142,10 +145,25 @@ impl InputInjector for WindowsSendInput {
                 }
                 Self::send_inputs(&inputs)
             }
-            InputMessage::KeyEvent { code, down, .. } => {
+            InputMessage::KeyEvent {
+                code,
+                down,
+                modifiers,
+            } => {
                 let vk = dom_code_to_vk(code)
                     .ok_or_else(|| InputError::UnknownKey(code.clone()))?;
+                let synthetic_mods = missing_modifier_vks(*modifiers, &self.held_keys);
+                let mut inputs = Vec::new();
                 if *down {
+                    for mod_vk in &synthetic_mods {
+                        inputs.push(Self::key_input(KEYBDINPUT {
+                            wVk: *mod_vk,
+                            wScan: 0,
+                            dwFlags: Default::default(),
+                            time: 0,
+                            dwExtraInfo: 0,
+                        }));
+                    }
                     self.held_keys.insert(vk.0);
                 } else {
                     self.held_keys.remove(&vk.0);
@@ -155,32 +173,76 @@ impl InputInjector for WindowsSendInput {
                 } else {
                     KEYEVENTF_KEYUP
                 };
-                let input = Self::key_input(KEYBDINPUT {
+                inputs.push(Self::key_input(KEYBDINPUT {
                     wVk: vk,
                     wScan: 0,
                     dwFlags: flags,
                     time: 0,
                     dwExtraInfo: 0,
-                });
-                Self::send_inputs(&[input])
+                }));
+                if *down {
+                    for mod_vk in synthetic_mods.iter().rev() {
+                        inputs.push(Self::key_input(KEYBDINPUT {
+                            wVk: *mod_vk,
+                            wScan: 0,
+                            dwFlags: KEYEVENTF_KEYUP,
+                            time: 0,
+                            dwExtraInfo: 0,
+                        }));
+                    }
+                }
+                Self::send_inputs(&inputs)
             }
             InputMessage::TextInput { text } => {
                 let mut inputs = Vec::with_capacity(text.len() * 2);
-                for code_unit in text.encode_utf16() {
-                    inputs.push(Self::key_input(KEYBDINPUT {
-                        wVk: VIRTUAL_KEY(0),
-                        wScan: code_unit,
-                        dwFlags: KEYEVENTF_UNICODE,
-                        time: 0,
-                        dwExtraInfo: 0,
-                    }));
-                    inputs.push(Self::key_input(KEYBDINPUT {
-                        wVk: VIRTUAL_KEY(0),
-                        wScan: code_unit,
-                        dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
-                        time: 0,
-                        dwExtraInfo: 0,
-                    }));
+                let mut chars = text.chars().peekable();
+                while let Some(ch) = chars.next() {
+                    let special_vk = match ch {
+                        '\r' => {
+                            if chars.peek() == Some(&'\n') {
+                                chars.next();
+                            }
+                            Some(VK_RETURN)
+                        }
+                        '\n' => Some(VK_RETURN),
+                        '\t' => Some(VK_TAB),
+                        '\x08' => Some(VK_BACK),
+                        _ => None,
+                    };
+                    if let Some(vk) = special_vk {
+                        inputs.push(Self::key_input(KEYBDINPUT {
+                            wVk: vk,
+                            wScan: 0,
+                            dwFlags: Default::default(),
+                            time: 0,
+                            dwExtraInfo: 0,
+                        }));
+                        inputs.push(Self::key_input(KEYBDINPUT {
+                            wVk: vk,
+                            wScan: 0,
+                            dwFlags: KEYEVENTF_KEYUP,
+                            time: 0,
+                            dwExtraInfo: 0,
+                        }));
+                    } else {
+                        let mut utf16_buf = [0u16; 2];
+                        for code_unit in ch.encode_utf16(&mut utf16_buf).iter().copied() {
+                            inputs.push(Self::key_input(KEYBDINPUT {
+                                wVk: VIRTUAL_KEY(0),
+                                wScan: code_unit,
+                                dwFlags: KEYEVENTF_UNICODE,
+                                time: 0,
+                                dwExtraInfo: 0,
+                            }));
+                            inputs.push(Self::key_input(KEYBDINPUT {
+                                wVk: VIRTUAL_KEY(0),
+                                wScan: code_unit,
+                                dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
+                                time: 0,
+                                dwExtraInfo: 0,
+                            }));
+                        }
+                    }
                 }
                 Self::send_inputs(&inputs)
             }
@@ -289,6 +351,27 @@ fn dom_code_to_vk(code: &str) -> Option<VIRTUAL_KEY> {
         "AltRight" => VK_RMENU,
         "MetaLeft" => VK_LWIN,
         "MetaRight" => VK_RWIN,
+        "ContextMenu" => VK_APPS,
+        "PrintScreen" => VK_SNAPSHOT,
+        "ScrollLock" => VK_SCROLL,
+        "Pause" => VK_PAUSE,
+        "NumLock" => VK_NUMLOCK,
+        "Numpad0" => VK_NUMPAD0,
+        "Numpad1" => VK_NUMPAD1,
+        "Numpad2" => VK_NUMPAD2,
+        "Numpad3" => VK_NUMPAD3,
+        "Numpad4" => VK_NUMPAD4,
+        "Numpad5" => VK_NUMPAD5,
+        "Numpad6" => VK_NUMPAD6,
+        "Numpad7" => VK_NUMPAD7,
+        "Numpad8" => VK_NUMPAD8,
+        "Numpad9" => VK_NUMPAD9,
+        "NumpadAdd" => VK_ADD,
+        "NumpadSubtract" => VK_SUBTRACT,
+        "NumpadMultiply" => VK_MULTIPLY,
+        "NumpadDivide" => VK_DIVIDE,
+        "NumpadDecimal" => VK_DECIMAL,
+        "NumpadEnter" => VK_RETURN,
         "AudioVolumeMute" => VK_VOLUME_MUTE,
         "AudioVolumeDown" => VK_VOLUME_DOWN,
         "AudioVolumeUp" => VK_VOLUME_UP,
@@ -297,4 +380,33 @@ fn dom_code_to_vk(code: &str) -> Option<VIRTUAL_KEY> {
         "MediaTrackNext" => VK_MEDIA_NEXT_TRACK,
         _ => return None,
     })
+}
+
+fn missing_modifier_vks(modifiers: u8, held_keys: &HashSet<u16>) -> Vec<VIRTUAL_KEY> {
+    let mut out = Vec::new();
+    if (modifiers & (1 << 0)) != 0
+        && !held_keys.contains(&VK_LCONTROL.0)
+        && !held_keys.contains(&VK_RCONTROL.0)
+    {
+        out.push(VK_LCONTROL);
+    }
+    if (modifiers & (1 << 1)) != 0
+        && !held_keys.contains(&VK_LMENU.0)
+        && !held_keys.contains(&VK_RMENU.0)
+    {
+        out.push(VK_LMENU);
+    }
+    if (modifiers & (1 << 2)) != 0
+        && !held_keys.contains(&VK_LSHIFT.0)
+        && !held_keys.contains(&VK_RSHIFT.0)
+    {
+        out.push(VK_LSHIFT);
+    }
+    if (modifiers & (1 << 3)) != 0
+        && !held_keys.contains(&VK_LWIN.0)
+        && !held_keys.contains(&VK_RWIN.0)
+    {
+        out.push(VK_LWIN);
+    }
+    out
 }

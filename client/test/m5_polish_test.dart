@@ -1,19 +1,23 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pocketdesk_client/app/theme.dart';
 import 'package:pocketdesk_client/core/config/app_settings.dart';
+import 'package:pocketdesk_client/core/config/dock_config.dart';
 import 'package:pocketdesk_client/core/config/home_widget_bridge.dart';
 import 'package:pocketdesk_client/core/discovery/discovery_service.dart';
 import 'package:pocketdesk_client/core/discovery/tailscale_cli_reader.dart';
 import 'package:pocketdesk_client/core/input/haptics.dart';
+import 'package:pocketdesk_client/core/input/keyboard_bridge.dart';
+import 'package:pocketdesk_client/core/input/modifier_state.dart';
 import 'package:pocketdesk_client/core/input/remote_pointer_helper.dart';
 import 'package:pocketdesk_client/core/input/trackpad_controller.dart';
 import 'package:pocketdesk_client/core/protocol/identity_store.dart';
 import 'package:pocketdesk_client/core/protocol/models.dart';
 import 'package:pocketdesk_client/features/onboarding/getting_started_screen.dart';
+import 'package:pocketdesk_client/features/session/soft_keyboard_bar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -291,6 +295,102 @@ void main() {
       expect(probe.lanReachable, isTrue);
       expect(probe.tailscaleReachable, isTrue);
       expect(probe.tailscaleEndpoint, '100.73.249.98:47989');
+    });
+  });
+
+  group('Keyboard bridge, Android soft IME, and macOS presets', () {
+    test('maps physical symbols, numpad, media keys, and ASCII modifier combos',
+        () {
+      expect(
+        KeyboardBridge.physicalKeyToDomCode(PhysicalKeyboardKey.minus),
+        'Minus',
+      );
+      expect(
+        KeyboardBridge.physicalKeyToDomCode(PhysicalKeyboardKey.equal),
+        'Equal',
+      );
+      expect(
+        KeyboardBridge.physicalKeyToDomCode(PhysicalKeyboardKey.metaRight),
+        'MetaRight',
+      );
+      expect(
+        KeyboardBridge.physicalKeyToDomCode(PhysicalKeyboardKey.numpadEnter),
+        'NumpadEnter',
+      );
+      expect(
+        KeyboardBridge.physicalKeyToDomCode(
+            PhysicalKeyboardKey.mediaPlayPause),
+        'MediaPlayPause',
+      );
+      expect(KeyboardBridge.asciiCharToDomKey('c'),
+          (code: 'KeyC', shift: false));
+      expect(KeyboardBridge.asciiCharToDomKey('C'),
+          (code: 'KeyC', shift: true));
+      expect(KeyboardBridge.asciiCharToDomKey('?'),
+          (code: 'Slash', shift: true));
+    });
+
+    test('SoftKeyboardTextDiff handles empty backspace, autocorrect, and IME text',
+        () {
+      // Deleting sentinel when field looks empty still emits 1 Backspace.
+      final emptyBs = SoftKeyboardTextDiff.diff('', '');
+      expect(emptyBs.backspaceCount, 1);
+      expect(emptyBs.insertedText, '');
+
+      // Normal append with sentinel intact.
+      final typed = SoftKeyboardTextDiff.diff(
+          'hel', '${SoftKeyboardTextDiff.sentinel}hello');
+      expect(typed.backspaceCount, 0);
+      expect(typed.insertedText, 'lo');
+      expect(typed.normalizedCurrent, 'hello');
+
+      // Autocorrect replacing suffix "teh" -> "the".
+      final corrected = SoftKeyboardTextDiff.diff(
+          'teh', '${SoftKeyboardTextDiff.sentinel}the');
+      expect(corrected.backspaceCount, 2);
+      expect(corrected.insertedText, 'he');
+    });
+
+    testWidgets(
+        'RemoteKeyboardController sends soft Enter, sticky Ctrl+C, and macOS presets',
+        (tester) async {
+      final events = <Map<String, dynamic>>[];
+      final mods = StickyModifierController();
+      final ctrl = RemoteKeyboardController(modifiers: mods);
+      addTearDown(ctrl.dispose);
+
+      // Typing with sticky Ctrl armed sends real KeyEvent ControlLeft+KeyC then releases Ctrl.
+      for (final evt in mods.toggle(ModifierKey.ctrl)) {
+        events.add(evt);
+      }
+      ctrl.handleSoftTextChange(
+        '${SoftKeyboardTextDiff.sentinel}c',
+        emit: events.add,
+      );
+      expect(
+        events.where((e) => e['type'] == 'key_event' && e['code'] == 'KeyC').length,
+        2,
+      );
+      expect(mods.stateOf(ModifierKey.ctrl), StickyState.off);
+
+      // Soft Enter sends KeyEvent Enter down+up and resets controller with sentinel.
+      events.clear();
+      ctrl.handleSoftEnter(emit: events.add);
+      expect(events.map((e) => '${e['code']}:${e['down']}').toList(), [
+        'Enter:true',
+        'Enter:false',
+      ]);
+      expect(ctrl.textController.text, SoftKeyboardTextDiff.sentinel);
+
+      // Preset Copy maps to Cmd+C on macOS hosts and Ctrl+C on Windows/Linux hosts.
+      expect(
+        resolvePresetKeysForHost(presetShortcuts[0], isMacHost: true),
+        const ['MetaLeft', 'KeyC'],
+      );
+      expect(
+        resolvePresetKeysForHost(presetShortcuts[0], isMacHost: false),
+        const ['ControlLeft', 'KeyC'],
+      );
     });
   });
 }

@@ -15,7 +15,6 @@ import '../../core/config/app_settings.dart';
 import '../../core/config/dock_config.dart';
 import '../../core/config/letterbox_solver.dart';
 import '../../core/input/haptics.dart';
-import '../../core/input/keyboard_bridge.dart';
 import '../../core/input/modifier_state.dart';
 import '../../core/input/remote_pointer_helper.dart';
 import '../../core/input/trackpad_controller.dart';
@@ -26,6 +25,7 @@ import '../settings/dock_editor_sheet.dart';
 import 'letterbox_panels.dart';
 import 'movable_dock.dart';
 import 'multi_session_screen.dart';
+import 'soft_keyboard_bar.dart';
 import 'split_screen_coordinator.dart';
 
 class SessionScreen extends StatefulWidget {
@@ -55,10 +55,11 @@ class _SessionScreenState extends State<SessionScreen> {
   late final TrackpadController _trackpad;
   final RemotePointerDispatcher _pointerDispatcher = RemotePointerDispatcher();
   final StickyModifierController _modifiers = StickyModifierController();
+  late final RemoteKeyboardController _keyboardCtrl =
+      RemoteKeyboardController(modifiers: _modifiers);
   final TransformationController _zoomController = TransformationController();
   final DockRepository _dockRepo = DockRepository();
   final FocusNode _keyboardFocus = FocusNode();
-  final TextEditingController _softKeyboardCtrl = TextEditingController();
 
   DockLayoutBundle _dockBundle = DockLayoutBundle.defaults();
   String? _focusedExecutable;
@@ -77,7 +78,6 @@ class _SessionScreenState extends State<SessionScreen> {
   Map<String, dynamic>? _latestStats;
   String? _activeMonitorId;
   String _statusText = 'Connecting...';
-  String _prevSoftText = '';
   String _lastDictated = '';
   bool _dropHovering = false;
   String? _transferBanner;
@@ -210,61 +210,23 @@ class _SessionScreenState extends State<SessionScreen> {
     return 16 / 9;
   }
 
-  void _handleSoftTextChange(String value) {
-    if (value.length > _prevSoftText.length) {
-      final added = value.substring(_prevSoftText.length);
-      _session.sendInput({'type': 'text_input', 'text': added});
-      for (final evt in _modifiers.consumeArmedAfterKey()) {
-        _session.sendInput(evt);
-      }
-    } else if (value.length < _prevSoftText.length) {
-      _sendTapKey('Backspace');
-    }
-    _prevSoftText = value;
-  }
+  bool get _isMacHost =>
+      _monitors.any((m) => m.id.startsWith('cg-')) ||
+      (_activeMonitorId?.startsWith('cg-') ?? false);
 
   void _sendTapKey(String domCode) {
-    _session.sendInput({
-      'type': 'key_event',
-      'code': domCode,
-      'down': true,
-      'modifiers': _modifiers.activeBitMask,
-    });
-    _session.sendInput({
-      'type': 'key_event',
-      'code': domCode,
-      'down': false,
-      'modifiers': _modifiers.activeBitMask,
-    });
-    for (final evt in _modifiers.consumeArmedAfterKey()) {
-      _session.sendInput(evt);
-    }
+    _keyboardCtrl.tapKey(domCode, emit: _session.sendInput);
     setState(() {});
   }
 
   void _sendShortcut(List<String> keys) {
-    for (final k in keys) {
-      _session.sendInput({
-        'type': 'key_event',
-        'code': k,
-        'down': true,
-        'modifiers': 0,
-      });
-    }
-    for (final k in keys.reversed) {
-      _session.sendInput({
-        'type': 'key_event',
-        'code': k,
-        'down': false,
-        'modifiers': 0,
-      });
-    }
+    _keyboardCtrl.sendShortcut(keys, emit: _session.sendInput);
   }
 
   void _executeDockItem(DockItem item) {
     switch (item.kind) {
       case DockItemKind.shortcut:
-        _sendShortcut(item.keys);
+        _sendShortcut(resolvePresetKeysForHost(item, isMacHost: _isMacHost));
         break;
       case DockItemKind.hostApp:
         final target = item.appId ?? item.executable ?? '';
@@ -920,7 +882,7 @@ class _SessionScreenState extends State<SessionScreen> {
     _twoFingerLongPressTimer?.cancel();
     _zoomController.dispose();
     _keyboardFocus.dispose();
-    _softKeyboardCtrl.dispose();
+    _keyboardCtrl.dispose();
     _session.dispose();
     super.dispose();
   }
@@ -948,18 +910,10 @@ class _SessionScreenState extends State<SessionScreen> {
       body: KeyboardListener(
         focusNode: _keyboardFocus,
         autofocus: true,
-        onKeyEvent: (event) {
-          final domCode = KeyboardBridge.logicalKeyToDomCode(event.logicalKey);
-          if (domCode == null) return;
-          if (event is KeyDownEvent || event is KeyUpEvent) {
-            _session.sendInput({
-              'type': 'key_event',
-              'code': domCode,
-              'down': event is KeyDownEvent,
-              'modifiers': _modifiers.activeBitMask,
-            });
-          }
-        },
+        onKeyEvent: (event) => _keyboardCtrl.handlePhysicalKeyEvent(
+          event,
+          emit: _session.sendInput,
+        ),
         child: SafeArea(
           child: LayoutBuilder(
             builder: (context, constraints) {
@@ -1391,17 +1345,11 @@ class _SessionScreenState extends State<SessionScreen> {
                     onItemTap: _executeDockItem,
                     onOpenEditor: () => _openDockEditor(activeProfile),
                     topAttachWidget: _showKeyboardBar
-                        ? _ModifierRow(
-                            modifiers: _modifiers,
-                            textController: _softKeyboardCtrl,
-                            onTextChanged: _handleSoftTextChange,
-                            onToggleModifier: (m) {
-                              for (final evt in _modifiers.toggle(m)) {
-                                _session.sendInput(evt);
-                              }
-                              setState(() {});
-                            },
-                            onTapSpecialKey: _sendTapKey,
+                        ? SoftKeyboardBar(
+                            controller: _keyboardCtrl,
+                            emit: _session.sendInput,
+                            isMacHost: _isMacHost,
+                            onStateChanged: () => setState(() {}),
                           )
                         : null,
                   ),
@@ -1441,95 +1389,6 @@ class _TranslucentSurface extends StatelessWidget {
           ),
           child: child,
         ),
-      ),
-    );
-  }
-}
-
-class _ModifierRow extends StatelessWidget {
-  final StickyModifierController modifiers;
-  final TextEditingController textController;
-  final ValueChanged<String> onTextChanged;
-  final ValueChanged<ModifierKey> onToggleModifier;
-  final ValueChanged<String> onTapSpecialKey;
-
-  const _ModifierRow({
-    required this.modifiers,
-    required this.textController,
-    required this.onTextChanged,
-    required this.onToggleModifier,
-    required this.onTapSpecialKey,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    const specialKeys = [
-      ('Esc', 'Escape'),
-      ('Tab', 'Tab'),
-      ('←', 'ArrowLeft'),
-      ('↑', 'ArrowUp'),
-      ('↓', 'ArrowDown'),
-      ('→', 'ArrowRight'),
-      ('F1', 'F1'),
-      ('F2', 'F2'),
-      ('F3', 'F3'),
-      ('F4', 'F4'),
-      ('F5', 'F5'),
-      ('F6', 'F6'),
-      ('F7', 'F7'),
-      ('F8', 'F8'),
-      ('F9', 'F9'),
-      ('F10', 'F10'),
-      ('F11', 'F11'),
-      ('F12', 'F12'),
-    ];
-
-    return _TranslucentSurface(
-      radius: 18,
-      padding: const EdgeInsets.all(8),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final mod in ModifierKey.values)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
-                      label: Text(mod.label),
-                      selected: modifiers.stateOf(mod) != StickyState.off,
-                      onSelected: (_) => onToggleModifier(mod),
-                    ),
-                  ),
-                for (final pair in specialKeys)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: ActionChip(
-                      label: Text(pair.$1),
-                      onPressed: () => onTapSpecialKey(pair.$2),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 6),
-          SizedBox(
-            height: 36,
-            child: TextField(
-              controller: textController,
-              onChanged: onTextChanged,
-              decoration: const InputDecoration(
-                hintText: 'Tap here to type with system keyboard...',
-                isDense: true,
-                border: OutlineInputBorder(),
-                contentPadding:
-                    EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }
