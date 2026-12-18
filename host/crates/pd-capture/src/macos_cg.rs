@@ -96,6 +96,7 @@ pub struct MacOsCapturer {
     displays: Vec<(u32, MonitorInfo)>,
     active_id: String,
     active_did: u32,
+    null_frames: u32,
 }
 
 impl MacOsCapturer {
@@ -117,7 +118,21 @@ impl MacOsCapturer {
             active_id: primary.1.id.clone(),
             active_did: primary.0,
             displays,
+            null_frames: 0,
         })
+    }
+
+    fn refresh_displays_after_wake(&mut self) {
+        let fresh = enumerate_macos_displays();
+        if fresh.is_empty() {
+            return;
+        }
+        if !fresh.iter().any(|(did, _)| *did == self.active_did) {
+            let primary = fresh.iter().find(|(_, m)| m.is_primary).unwrap_or(&fresh[0]);
+            self.active_did = primary.0;
+            self.active_id = primary.1.id.clone();
+        }
+        self.displays = fresh;
     }
 }
 
@@ -147,8 +162,14 @@ impl ScreenCapturer for MacOsCapturer {
         unsafe {
             let img = CGDisplayCreateImage(self.active_did);
             if img.is_null() {
+                self.null_frames = self.null_frames.saturating_add(1);
+                if self.null_frames >= 15 {
+                    self.null_frames = 0;
+                    self.refresh_displays_after_wake();
+                }
                 return Ok(None);
             }
+            self.null_frames = 0;
             let width = CGImageGetWidth(img);
             let height = CGImageGetHeight(img);
             let src_bpr = CGImageGetBytesPerRow(img);

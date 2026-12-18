@@ -16,6 +16,7 @@ import 'package:pocketdesk_client/core/input/remote_pointer_helper.dart';
 import 'package:pocketdesk_client/core/input/trackpad_controller.dart';
 import 'package:pocketdesk_client/core/protocol/identity_store.dart';
 import 'package:pocketdesk_client/core/protocol/models.dart';
+import 'package:pocketdesk_client/core/transport/webrtc_session.dart';
 import 'package:pocketdesk_client/features/onboarding/getting_started_screen.dart';
 import 'package:pocketdesk_client/features/session/soft_keyboard_bar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -391,6 +392,34 @@ void main() {
         resolvePresetKeysForHost(presetShortcuts[0], isMacHost: false),
         const ['ControlLeft', 'KeyC'],
       );
+    });
+  });
+
+  group('Session Resume & Keyframe Safety', () {
+    test('PocketDeskSession handles keyframe/resume/dispose safely offline',
+        () async {
+      const host = PairedHost(
+        hostId: 'h-mac-resume',
+        name: 'MacStudio',
+        ed25519PubB64: 'pub',
+        endpoints: HostEndpoints(
+          lan: ['192.168.1.11:47989'],
+          tailscaleIp: '100.73.249.98',
+        ),
+        macAddrs: ['AA:BB:CC:DD:EE:FF'],
+      );
+      final session = PocketDeskSession(
+        host: host,
+        connectionPath: ConnectionPath.lan,
+      );
+
+      // Should not throw when data channel/renderer are uninitialized.
+      session.requestKeyframe();
+      await session.refreshOnResume();
+      await session.dispose();
+      // Subsequent calls after dispose must be safe no-ops.
+      session.requestKeyframe();
+      await session.refreshOnResume();
     });
   });
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -28,7 +30,9 @@ class MultiSessionScreen extends StatefulWidget {
   State<MultiSessionScreen> createState() => _MultiSessionScreenState();
 }
 
-class _MultiSessionScreenState extends State<MultiSessionScreen> {
+class _MultiSessionScreenState extends State<MultiSessionScreen>
+    with WidgetsBindingObserver {
+  bool _pausedOrHidden = false;
   late final SplitScreenCoordinator _coord;
   final Map<String, PocketDeskSession> _sessions = {};
   final Map<String, TrackpadController> _trackpads = {};
@@ -164,6 +168,7 @@ class _MultiSessionScreenState extends State<MultiSessionScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _coord = SplitScreenCoordinator(initialPanes: widget.initialPanes);
     for (final pane in _coord.panes) {
       _connectPane(pane);
@@ -211,7 +216,34 @@ class _MultiSessionScreenState extends State<MultiSessionScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.inactive) {
+      _pausedOrHidden = true;
+      for (final evt in _modifiers.resetAll()) {
+        for (final s in _sessions.values) {
+          s.sendControl(evt);
+        }
+      }
+      return;
+    }
+    if (state == AppLifecycleState.resumed && _pausedOrHidden) {
+      _pausedOrHidden = false;
+      for (final evt in _modifiers.resetAll()) {
+        for (final s in _sessions.values) {
+          s.sendControl(evt);
+        }
+      }
+      for (final s in _sessions.values) {
+        unawaited(s.refreshOnResume());
+      }
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _keyboardFocus.dispose();
     _keyboardCtrl.dispose();
     for (final s in _sessions.values) {

@@ -21,6 +21,17 @@ class PocketDeskSession {
   RTCDataChannel? _fileChannel;
   SignalingClient? _signaling;
   StreamSubscription<Map<String, dynamic>>? _sigSub;
+  MediaStream? _remoteStream;
+  Timer? _disconnectGraceTimer;
+
+  String? _lastEndpointHost;
+  int? _lastEndpointPort;
+  ClientIdentity? _lastIdentity;
+  bool _rendererInitialized = false;
+  bool _disposed = false;
+  bool _closingTransport = false;
+  bool _reconnecting = false;
+  Future<void>? _refreshInFlight;
 
   final StreamController<List<MonitorInfo>> _monitorsCtrl =
       StreamController<List<MonitorInfo>>.broadcast();
@@ -60,21 +71,65 @@ class PocketDeskSession {
     required this.connectionPath,
   });
 
+  void _emitStatus(String status) {
+    if (!_disposed && !_statusCtrl.isClosed) {
+      _statusCtrl.add(status);
+    }
+  }
+
+  Future<void> _closeTransport() async {
+    _closingTransport = true;
+    _disconnectGraceTimer?.cancel();
+    _disconnectGraceTimer = null;
+    try {
+      await _sigSub?.cancel();
+      _sigSub = null;
+      await _inputUnreliable?.close();
+      _inputUnreliable = null;
+      await _inputReliable?.close();
+      _inputReliable = null;
+      await _control?.close();
+      _control = null;
+      await _fileChannel?.close();
+      _fileChannel = null;
+      await _pc?.close();
+      _pc = null;
+      await _signaling?.close();
+      _signaling = null;
+      _remoteStream = null;
+    } finally {
+      _closingTransport = false;
+    }
+  }
+
   Future<void> connect({
     required String endpointHost,
     required int port,
     required ClientIdentity identity,
   }) async {
-    await renderer.initialize();
-    _statusCtrl.add('Authenticating...');
+    _lastEndpointHost = endpointHost;
+    _lastEndpointPort = port;
+    _lastIdentity = identity;
+    if (!_rendererInitialized) {
+      await renderer.initialize();
+      _rendererInitialized = true;
+    }
+    await _closeTransport();
+    if (_disposed) return;
+
+    _emitStatus('Authenticating...');
 
     final signaling = await SignalingClient.connect(endpointHost, port);
     _signaling = signaling;
 
     final (clientNonce, hostNonce) =
         await signaling.authenticate(host, identity);
+    if (_disposed) {
+      await _closeTransport();
+      return;
+    }
 
-    _statusCtrl.add('Starting WebRTC...');
+    _emitStatus('Starting WebRTC...');
     // Zero external STUN/TURN servers: pure device-to-device LAN + Tailscale.
     final pc = await createPeerConnection({
       'iceServers': <Map<String, dynamic>>[],
@@ -82,9 +137,40 @@ class PocketDeskSession {
     });
     _pc = pc;
 
+    pc.onConnectionState = (state) {
+      if (_disposed || _closingTransport) return;
+      switch (state) {
+        case RTCPeerConnectionState.RTCPeerConnectionStateConnected:
+          _disconnectGraceTimer?.cancel();
+          _emitStatus('Connected');
+          requestKeyframe();
+          break;
+        case RTCPeerConnectionState.RTCPeerConnectionStateDisconnected:
+          _emitStatus('Reconnecting...');
+          _disconnectGraceTimer?.cancel();
+          _disconnectGraceTimer = Timer(const Duration(milliseconds: 2200), () {
+            if (!_disposed &&
+                !_closingTransport &&
+                _pc?.connectionState !=
+                    RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
+              unawaited(reconnect());
+            }
+          });
+          break;
+        case RTCPeerConnectionState.RTCPeerConnectionStateFailed:
+        case RTCPeerConnectionState.RTCPeerConnectionStateClosed:
+          _disconnectGraceTimer?.cancel();
+          unawaited(reconnect());
+          break;
+        default:
+          break;
+      }
+    };
+
     pc.onTrack = (RTCTrackEvent event) {
       if (event.track.kind == 'video' && event.streams.isNotEmpty) {
-        renderer.srcObject = event.streams.first;
+        _remoteStream = event.streams.first;
+        renderer.srcObject = _remoteStream;
       }
     };
 
@@ -122,6 +208,7 @@ class PocketDeskSession {
     _control?.onDataChannelState = (state) {
       if (state == RTCDataChannelState.RTCDataChannelOpen) {
         sendControl({'type': 'list_monitors'});
+        requestKeyframe();
       }
     };
     _control?.onMessage = _handleControlDcMessage;
@@ -246,6 +333,123 @@ class PocketDeskSession {
     }
   }
 
+  void requestKeyframe() {
+    sendControl({'type': 'request_keyframe'});
+  }
+
+  Future<int?> _readInboundVideoProgress() async {
+    final pc = _pc;
+    if (pc == null) return null;
+    try {
+      final reports = await pc.getStats();
+      for (final report in reports) {
+        if (report.type == 'inbound-rtp') {
+          final values = report.values;
+          final kind = (values['kind'] ?? values['mediaType']) as String?;
+          if (kind == 'video') {
+            final frames = (values['framesDecoded'] as num?)?.toInt() ?? 0;
+            final bytes = (values['bytesReceived'] as num?)?.toInt() ?? 0;
+            return frames + bytes;
+          }
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> reconnect() async {
+    if (_disposed || _reconnecting) return;
+    final hostEp = _lastEndpointHost;
+    final port = _lastEndpointPort;
+    final identity = _lastIdentity;
+    if (hostEp == null || port == null || identity == null) return;
+
+    _reconnecting = true;
+    try {
+      const delays = [
+        Duration.zero,
+        Duration(milliseconds: 800),
+        Duration(milliseconds: 2000),
+      ];
+      for (var i = 0; i < delays.length; i++) {
+        if (_disposed) return;
+        if (delays[i] > Duration.zero) {
+          await Future<void>.delayed(delays[i]);
+          if (_disposed) return;
+        }
+        try {
+          _emitStatus('Reconnecting...');
+          await connect(endpointHost: hostEp, port: port, identity: identity);
+          return;
+        } catch (_) {
+          if (i == delays.length - 1) {
+            _emitStatus('Disconnected');
+          }
+        }
+      }
+    } finally {
+      _reconnecting = false;
+    }
+  }
+
+  Future<void> refreshOnResume({bool forceReconnect = false}) {
+    final inFlight = _refreshInFlight;
+    if (inFlight != null) return inFlight;
+    final next = _doRefreshOnResume(forceReconnect: forceReconnect);
+    _refreshInFlight = next;
+    next.whenComplete(() {
+      if (identical(_refreshInFlight, next)) {
+        _refreshInFlight = null;
+      }
+    });
+    return next;
+  }
+
+  Future<void> _doRefreshOnResume({required bool forceReconnect}) async {
+    if (_disposed || _reconnecting) return;
+    final pc = _pc;
+    if (forceReconnect ||
+        pc == null ||
+        pc.connectionState !=
+            RTCPeerConnectionState.RTCPeerConnectionStateConnected ||
+        _control?.state != RTCDataChannelState.RTCDataChannelOpen) {
+      await reconnect();
+      return;
+    }
+
+    final before = await _readInboundVideoProgress();
+    if (_remoteStream != null) {
+      renderer.srcObject = _remoteStream;
+    }
+    requestKeyframe();
+
+    try {
+      final monitorProbe =
+          monitorsStream.first.timeout(const Duration(milliseconds: 1500));
+      sendControl({'type': 'list_monitors'});
+      await monitorProbe;
+    } catch (_) {
+      await reconnect();
+      return;
+    }
+
+    await Future<void>.delayed(const Duration(milliseconds: 450));
+    if (_disposed) return;
+    final after = await _readInboundVideoProgress();
+    if (before != null && after != null && after <= before) {
+      if (_remoteStream != null) {
+        renderer.srcObject = _remoteStream;
+      }
+      requestKeyframe();
+      await Future<void>.delayed(const Duration(milliseconds: 650));
+      if (_disposed) return;
+      final afterSecond = await _readInboundVideoProgress();
+      if (afterSecond != null && afterSecond <= before) {
+        await reconnect();
+      }
+    }
+  }
+
   void requestAppCommands(String executable) {
     sendControl({'type': 'get_app_commands', 'executable': executable});
   }
@@ -322,13 +526,8 @@ class PocketDeskSession {
   }
 
   Future<void> dispose() async {
-    await _sigSub?.cancel();
-    await _inputUnreliable?.close();
-    await _inputReliable?.close();
-    await _control?.close();
-    await _fileChannel?.close();
-    await _pc?.close();
-    await _signaling?.close();
+    _disposed = true;
+    await _closeTransport();
     await renderer.dispose();
     await _monitorsCtrl.close();
     await _activeMonitorCtrl.close();

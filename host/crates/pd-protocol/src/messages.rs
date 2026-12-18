@@ -189,6 +189,7 @@ pub enum ControlMessage {
     SelectMonitor {
         monitor_id: String,
     },
+    RequestKeyframe,
     SetStreamQuality {
         target_fps: u32,
         max_bitrate_kbps: u32,
@@ -256,4 +257,17 @@ pub enum ControlMessage {
         saved_path: Option<String>,
         message: String,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_keyframe_serializes_with_expected_tag() {
+        let json = serde_json::to_string(&ControlMessage::RequestKeyframe).unwrap();
+        assert_eq!(json, r#"{"type":"request_keyframe"}"#);
+        let decoded: ControlMessage = serde_json::from_str(&json).unwrap();
+        assert!(matches!(decoded, ControlMessage::RequestKeyframe));
+    }
 }

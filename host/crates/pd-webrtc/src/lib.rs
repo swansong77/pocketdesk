@@ -287,6 +287,7 @@ impl HostWebRtcSession {
             .spawn(move || {
                 let mut encoder: Option<Box<dyn pd_encode::VideoEncoder>> = None;
                 let mut last_real_cap_retry = Instant::now();
+                let mut missed_frames: u32 = 0;
                 while !shutdown_worker.load(std::sync::atomic::Ordering::Relaxed) {
                     if pc_worker.connection_state() != RTCPeerConnectionState::Connected {
                         std::thread::sleep(Duration::from_millis(25));
@@ -312,7 +313,24 @@ impl HostWebRtcSession {
                                 *kf_loop.blocking_lock() = true;
                             }
                         }
-                        cap.capture_frame(16).ok().flatten()
+                        match cap.capture_frame(16) {
+                            Ok(Some(f)) => {
+                                if missed_frames >= 10 {
+                                    *kf_loop.blocking_lock() = true;
+                                }
+                                missed_frames = 0;
+                                Some(f)
+                            }
+                            Ok(None) => {
+                                missed_frames = missed_frames.saturating_add(1);
+                                None
+                            }
+                            Err(err) => {
+                                missed_frames = missed_frames.saturating_add(1);
+                                tracing::debug!("capture_frame error: {err}");
+                                None
+                            }
+                        }
                     };
 
                     if let Some(frame) = frame_opt {
@@ -334,7 +352,12 @@ impl HostWebRtcSession {
                         }
 
                         if let Some(enc) = encoder.as_mut() {
-                            let _ = enc.configure(target_cfg);
+                            if let Err(err) = enc.configure(target_cfg) {
+                                tracing::warn!("encoder configure failed ({err}), recreating encoder");
+                                encoder = None;
+                                *kf_loop.blocking_lock() = true;
+                                continue;
+                            }
                             {
                                 let mut kf = kf_loop.blocking_lock();
                                 if *kf {
@@ -343,13 +366,20 @@ impl HostWebRtcSession {
                                 }
                             }
                             let enc_start = Instant::now();
-                            if let Ok(pkt) = enc.encode(&frame) {
-                                let ms_x10 = (enc_start.elapsed().as_secs_f32() * 10.0)
-                                    .round()
-                                    .clamp(0.0, 10000.0) as u32;
-                                enc_ms_worker.store(ms_x10, std::sync::atomic::Ordering::Relaxed);
-                                // Drop if async sender is behind to prevent latency queue buildup.
-                                let _ = pkt_tx.try_send((pkt, frame_interval));
+                            match enc.encode(&frame) {
+                                Ok(pkt) => {
+                                    let ms_x10 = (enc_start.elapsed().as_secs_f32() * 10.0)
+                                        .round()
+                                        .clamp(0.0, 10000.0) as u32;
+                                    enc_ms_worker.store(ms_x10, std::sync::atomic::Ordering::Relaxed);
+                                    // Drop if async sender is behind to prevent latency queue buildup.
+                                    let _ = pkt_tx.try_send((pkt, frame_interval));
+                                }
+                                Err(err) => {
+                                    tracing::warn!("video encode failed ({err}), recreating encoder");
+                                    encoder = None;
+                                    *kf_loop.blocking_lock() = true;
+                                }
                             }
                         }
                     }
@@ -484,6 +514,9 @@ async fn handle_control_message(
             if cap.select_monitor(&monitor_id).is_ok() {
                 *force_kf.lock().await = true;
             }
+        }
+        ControlMessage::RequestKeyframe => {
+            *force_kf.lock().await = true;
         }
         ControlMessage::SetStreamQuality {
             target_fps,

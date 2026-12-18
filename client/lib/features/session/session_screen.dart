@@ -50,7 +50,9 @@ class SessionScreen extends StatefulWidget {
   State<SessionScreen> createState() => _SessionScreenState();
 }
 
-class _SessionScreenState extends State<SessionScreen> {
+class _SessionScreenState extends State<SessionScreen>
+    with WidgetsBindingObserver {
+  bool _pausedOrHidden = false;
   late final PocketDeskSession _session;
   late final TrackpadController _trackpad;
   final RemotePointerDispatcher _pointerDispatcher = RemotePointerDispatcher();
@@ -91,6 +93,7 @@ class _SessionScreenState extends State<SessionScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _inputMode = widget.initialSettings.defaultInputMode;
     _audioMuted = widget.initialSettings.startAudioMuted;
     _qualityPreset = widget.initialSettings.qualityPreset;
@@ -718,6 +721,18 @@ class _SessionScreenState extends State<SessionScreen> {
                 ),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.refresh_rounded),
+                  title: const Text('Refresh Screen / Reconnect'),
+                  subtitle: const Text(
+                    'Requests a keyframe and restarts stream if stalled',
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    unawaited(_session.refreshOnResume(forceReconnect: false));
+                  },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.tune_rounded),
                   title: const Text('Customize Dock & App Profiles'),
                   onTap: () {
@@ -877,7 +892,28 @@ class _SessionScreenState extends State<SessionScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.inactive) {
+      _pausedOrHidden = true;
+      for (final evt in _modifiers.resetAll()) {
+        _session.sendControl(evt);
+      }
+      return;
+    }
+    if (state == AppLifecycleState.resumed && _pausedOrHidden) {
+      _pausedOrHidden = false;
+      for (final evt in _modifiers.resetAll()) {
+        _session.sendControl(evt);
+      }
+      unawaited(_session.refreshOnResume());
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _speech.stop();
     _twoFingerLongPressTimer?.cancel();
     _zoomController.dispose();
@@ -1169,6 +1205,22 @@ class _SessionScreenState extends State<SessionScreen> {
                               ),
                             ),
                           ],
+                          const SizedBox(width: 4),
+                          Tooltip(
+                            message: 'Refresh Screen / Reconnect',
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () => unawaited(_session.refreshOnResume()),
+                              child: const Padding(
+                                padding: EdgeInsets.all(3),
+                                child: Icon(
+                                  Icons.refresh_rounded,
+                                  size: 16,
+                                  color: Colors.white70,
+                                ),
+                              ),
+                            ),
+                          ),
                           const SizedBox(width: 4),
                           Tooltip(
                             message: 'Stats Overlay',
