@@ -1,10 +1,12 @@
 #![cfg(target_os = "macos")]
 
 use std::ffi::c_void;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use pd_protocol::MonitorInfo;
+use tracing::info;
 
+use crate::macos_virtual_display::{is_display_asleep, VirtualDisplayGuard};
 use crate::{CaptureError, CapturedFrame, PixelFormat, ScreenCapturer};
 
 #[repr(C)]
@@ -96,7 +98,11 @@ pub struct MacOsCapturer {
     displays: Vec<(u32, MonitorInfo)>,
     active_id: String,
     active_did: u32,
+    physical_did: u32,
+    physical_dims: (u32, u32),
     null_frames: u32,
+    virtual_display: Option<VirtualDisplayGuard>,
+    last_vd_attempt: Option<Instant>,
 }
 
 impl MacOsCapturer {
@@ -117,13 +123,35 @@ impl MacOsCapturer {
         Ok(Self {
             active_id: primary.1.id.clone(),
             active_did: primary.0,
+            physical_did: primary.0,
+            physical_dims: (primary.1.width, primary.1.height),
             displays,
             null_frames: 0,
+            virtual_display: None,
+            last_vd_attempt: None,
         })
     }
 
     fn refresh_displays_after_wake(&mut self) {
-        let fresh = enumerate_macos_displays();
+        let mut fresh = enumerate_macos_displays();
+        if let Some(vd) = &self.virtual_display {
+            let vdid = vd.display_id();
+            if let Some((_, info)) = fresh.iter_mut().find(|(did, _)| *did == vdid) {
+                info.name = "PocketDesk Virtual Display (Dark Screen)".into();
+            } else {
+                fresh.push((
+                    vdid,
+                    MonitorInfo {
+                        id: format!("cg-{vdid}"),
+                        name: "PocketDesk Virtual Display (Dark Screen)".into(),
+                        width: vd.width(),
+                        height: vd.height(),
+                        refresh_hz: 60,
+                        is_primary: false,
+                    },
+                ));
+            }
+        }
         if fresh.is_empty() {
             return;
         }
@@ -133,6 +161,55 @@ impl MacOsCapturer {
             self.active_id = primary.1.id.clone();
         }
         self.displays = fresh;
+    }
+
+    fn ensure_virtual_display_if_asleep(&mut self) {
+        if self.virtual_display.is_some() {
+            if !is_display_asleep(self.physical_did) {
+                info!(
+                    "Physical display {} woke up; tearing down dark-screen virtual display",
+                    self.physical_did
+                );
+                self.virtual_display = None;
+                self.active_did = self.physical_did;
+                self.active_id = format!("cg-{}", self.physical_did);
+                self.null_frames = 0;
+                self.refresh_displays_after_wake();
+            }
+            return;
+        }
+
+        if !is_display_asleep(self.physical_did) {
+            return;
+        }
+
+        if self
+            .last_vd_attempt
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(2))
+        {
+            return;
+        }
+        self.last_vd_attempt = Some(Instant::now());
+
+        let (w, h) = self.physical_dims;
+        if let Some(vd) = VirtualDisplayGuard::create(w, h, 60.0) {
+            let vdid = vd.display_id();
+            info!(
+                "Physical display {} is asleep; capturing dark-screen virtual display cg-{}",
+                self.physical_did, vdid
+            );
+            self.active_did = vdid;
+            self.active_id = format!("cg-{vdid}");
+            self.virtual_display = Some(vd);
+            self.null_frames = 0;
+            self.refresh_displays_after_wake();
+        }
+    }
+}
+
+impl Drop for MacOsCapturer {
+    fn drop(&mut self) {
+        self.virtual_display = None;
     }
 }
 
@@ -146,11 +223,21 @@ impl ScreenCapturer for MacOsCapturer {
     }
 
     fn select_monitor(&mut self, monitor_id: &str) -> Result<(), CaptureError> {
-        let Some((did, _)) = self.displays.iter().find(|(_, m)| m.id == monitor_id) else {
+        let Some((did, info)) = self.displays.iter().find(|(_, m)| m.id == monitor_id) else {
             return Err(CaptureError::MonitorNotFound(monitor_id.to_string()));
         };
+        let selected_did = *did;
+        let selected_dims = (info.width, info.height);
         self.active_id = monitor_id.to_string();
-        self.active_did = *did;
+        self.active_did = selected_did;
+        if self
+            .virtual_display
+            .as_ref()
+            .is_none_or(|vd| vd.display_id() != selected_did)
+        {
+            self.physical_did = selected_did;
+            self.physical_dims = selected_dims;
+        }
         Ok(())
     }
 
@@ -158,7 +245,19 @@ impl ScreenCapturer for MacOsCapturer {
         &self.active_id
     }
 
+    fn release_virtual_display(&mut self) {
+        if self.virtual_display.take().is_some() {
+            self.active_did = self.physical_did;
+            self.active_id = format!("cg-{}", self.physical_did);
+        }
+    }
+
+    fn is_active_display_asleep(&self) -> bool {
+        self.virtual_display.is_none() && is_display_asleep(self.physical_did)
+    }
+
     fn capture_frame(&mut self, _timeout_ms: u32) -> Result<Option<CapturedFrame>, CaptureError> {
+        self.ensure_virtual_display_if_asleep();
         unsafe {
             let img = CGDisplayCreateImage(self.active_did);
             if img.is_null() {
@@ -172,6 +271,10 @@ impl ScreenCapturer for MacOsCapturer {
             self.null_frames = 0;
             let width = CGImageGetWidth(img);
             let height = CGImageGetHeight(img);
+            if width == 0 || height == 0 {
+                CFRelease(img);
+                return Ok(None);
+            }
             let src_bpr = CGImageGetBytesPerRow(img);
             let provider = CGImageGetDataProvider(img);
             if provider.is_null() {

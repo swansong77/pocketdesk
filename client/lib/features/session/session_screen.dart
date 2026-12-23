@@ -89,6 +89,8 @@ class _SessionScreenState extends State<SessionScreen>
 
   final Set<int> _twoFingerHoldPointers = {};
   Timer? _twoFingerLongPressTimer;
+  Timer? _waitingForFrameTimer;
+  bool _showWaitingForDisplay = false;
 
   @override
   void initState() {
@@ -126,11 +128,30 @@ class _SessionScreenState extends State<SessionScreen>
     });
 
     _session.renderer.onResize = () {
-      if (mounted) setState(() {});
+      if (!mounted) return;
+      if (_session.renderer.videoWidth > 0 && _showWaitingForDisplay) {
+        _waitingForFrameTimer?.cancel();
+        _showWaitingForDisplay = false;
+      }
+      setState(() {});
     };
 
     _session.statusStream.listen((s) {
-      if (mounted) setState(() => _statusText = s);
+      if (!mounted) return;
+      if (s == 'Connected') {
+        _waitingForFrameTimer?.cancel();
+        _waitingForFrameTimer = Timer(const Duration(seconds: 2), () {
+          if (mounted &&
+              _statusText == 'Connected' &&
+              _session.renderer.videoWidth == 0) {
+            setState(() => _showWaitingForDisplay = true);
+          }
+        });
+      } else {
+        _waitingForFrameTimer?.cancel();
+        _showWaitingForDisplay = false;
+      }
+      setState(() => _statusText = s);
     });
     _session.monitorsStream.listen((list) {
       if (!mounted) return;
@@ -929,6 +950,7 @@ class _SessionScreenState extends State<SessionScreen>
     _keyboardFocus.removeListener(_onKeyboardFocusChanged);
     _speech.stop();
     _twoFingerLongPressTimer?.cancel();
+    _waitingForFrameTimer?.cancel();
     _zoomController.dispose();
     _keyboardFocus.dispose();
     _keyboardCtrl.dispose();
@@ -1123,6 +1145,53 @@ class _SessionScreenState extends State<SessionScreen>
                       ),
                     ),
                   ),
+
+                  // Subtle indicator while waiting for first frame (e.g. asleep Mac display)
+                  if (_showWaitingForDisplay &&
+                      _session.renderer.videoWidth == 0 &&
+                      _statusText == 'Connected')
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        ignoring: false,
+                        child: Center(
+                          child: _TranslucentSurface(
+                            radius: 18,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 12),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    ),
+                                    SizedBox(width: 10),
+                                    Text(
+                                      'Host display is asleep — waiting for dark-screen capture…',
+                                      style: TextStyle(fontSize: 12.5),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                TextButton.icon(
+                                  onPressed: () =>
+                                      unawaited(_session.refreshOnResume()),
+                                  icon: const Icon(Icons.refresh_rounded,
+                                      size: 16),
+                                  label: const Text('Refresh Stream'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
 
                   // Smart Letterbox Tool Panels filling leftover black-bar areas
                   if (!_showKeyboardBar)

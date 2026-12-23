@@ -7,6 +7,8 @@ use thiserror::Error;
 mod windows_dxgi;
 #[cfg(target_os = "macos")]
 pub mod macos_cg;
+#[cfg(target_os = "macos")]
+pub mod macos_virtual_display;
 #[cfg(target_os = "linux")]
 pub mod linux_portal;
 
@@ -42,6 +44,12 @@ pub trait ScreenCapturer: Send {
     fn active_monitor_id(&self) -> &str;
     /// Returns `Ok(None)` on frame timeout (desktop unchanged).
     fn capture_frame(&mut self, timeout_ms: u32) -> Result<Option<CapturedFrame>, CaptureError>;
+    /// Releases any temporary virtual display created for dark-screen capture.
+    fn release_virtual_display(&mut self) {}
+    /// Returns true if the target physical display is currently asleep/dark.
+    fn is_active_display_asleep(&self) -> bool {
+        false
+    }
 }
 
 /// Deterministic animated BGRA generator for headless pipelines, CI, and non-Windows M1 host tests.

@@ -27,5 +27,11 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
 
+# Keep pre-2.6.0 Foundation plugins so Flutter does not bundle objective_c.framework
+# (compiled with hardcoded minos 13.0 due to Flutter issue #145104), preserving macOS 12 Monterey support.
+dependency_overrides:
+  path_provider_foundation: "<2.6.0"
+  shared_preferences_foundation: "<2.6.0"
+
 flutter:
   uses-material-design: true

@@ -104,6 +104,7 @@ if [[ "$BUILD_MACOS" -eq 1 ]]; then
   echo "==> Building macOS Debug app (CocoaPods mode)..."
   "$FLUTTER_BIN" config --no-enable-swift-package-manager >/dev/null
   "$FLUTTER_BIN" build macos --debug --no-pub
+  "$ROOT_DIR/scripts/verify-macos-minos.sh" --allow-single-arch "$CLIENT_DIR/build/macos/Build/Products/Debug/pocketdesk_client.app"
   echo "macOS app ready: $CLIENT_DIR/build/macos/Build/Products/Debug/pocketdesk_client.app"
 fi
 

@@ -174,8 +174,11 @@ impl HostWebRtcSession {
                     let pc_watch = Arc::downgrade(&dc);
                     let q_stats = Arc::clone(&q);
                     let enc_stats = Arc::clone(&enc_ms_dc);
+                    let cap_watch = Arc::clone(&cap);
+                    let kf_watch = Arc::clone(&kf);
                     tokio::spawn(async move {
                         let mut last_exe = String::new();
+                        let mut last_monitor_id = String::new();
                         let mut tick_count = 0u32;
                         while pc_watch.strong_count() > 0 {
                             tokio::time::sleep(Duration::from_millis(800)).await;
@@ -188,6 +191,23 @@ impl HostWebRtcSession {
                                     break;
                                 }
                                 continue;
+                            }
+                            let monitor_update = {
+                                let cap_guard = cap_watch.lock().await;
+                                let active_id = cap_guard.active_monitor_id().to_string();
+                                if active_id != last_monitor_id {
+                                    last_monitor_id = active_id.clone();
+                                    cap_guard.list_monitors().ok().map(|monitors| (monitors, active_id))
+                                } else {
+                                    None
+                                }
+                            };
+                            if let Some((monitors, active_id)) = monitor_update {
+                                *kf_watch.lock().await = true;
+                                let resp = ControlMessage::MonitorsList { monitors, active_id };
+                                if let Ok(json) = serde_json::to_string(&resp) {
+                                    let _ = dc_watch.send_text(json).await;
+                                }
                             }
                             if let Ok(Some(focused)) =
                                 tokio::task::spawn_blocking(get_focused_app).await
@@ -288,6 +308,7 @@ impl HostWebRtcSession {
                 let mut encoder: Option<Box<dyn pd_encode::VideoEncoder>> = None;
                 let mut last_real_cap_retry = Instant::now();
                 let mut missed_frames: u32 = 0;
+                let mut last_active_mon = String::new();
                 while !shutdown_worker.load(std::sync::atomic::Ordering::Relaxed) {
                     if pc_worker.connection_state() != RTCPeerConnectionState::Connected {
                         std::thread::sleep(Duration::from_millis(25));
@@ -313,7 +334,13 @@ impl HostWebRtcSession {
                                 *kf_loop.blocking_lock() = true;
                             }
                         }
-                        match cap.capture_frame(16) {
+                        let frame_res = cap.capture_frame(16);
+                        let cur_mon = cap.active_monitor_id().to_string();
+                        if cur_mon != last_active_mon {
+                            last_active_mon = cur_mon;
+                            *kf_loop.blocking_lock() = true;
+                        }
+                        match frame_res {
                             Ok(Some(f)) => {
                                 if missed_frames >= 10 {
                                     *kf_loop.blocking_lock() = true;
@@ -323,6 +350,11 @@ impl HostWebRtcSession {
                             }
                             Ok(None) => {
                                 missed_frames = missed_frames.saturating_add(1);
+                                if missed_frames == 60 && cap.is_active_display_asleep() {
+                                    tracing::warn!(
+                                        "Active physical display is asleep and no frames are arriving yet"
+                                    );
+                                }
                                 None
                             }
                             Err(err) => {
@@ -389,6 +421,7 @@ impl HostWebRtcSession {
                         std::thread::sleep(frame_interval - elapsed);
                     }
                 }
+                cap_loop.blocking_lock().release_virtual_display();
             })?;
 
         let pc_audio = Arc::clone(&pc);
