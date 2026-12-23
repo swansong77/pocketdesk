@@ -169,6 +169,7 @@ class _MultiSessionScreenState extends State<MultiSessionScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _keyboardFocus.addListener(_onKeyboardFocusChanged);
     _coord = SplitScreenCoordinator(initialPanes: widget.initialPanes);
     for (final pane in _coord.panes) {
       _connectPane(pane);
@@ -215,26 +216,32 @@ class _MultiSessionScreenState extends State<MultiSessionScreen>
     return fp != null ? _sessions[fp.paneId] : null;
   }
 
+  void _resetAllModifiersSilently() {
+    for (final evt in _modifiers.resetAll()) {
+      for (final s in _sessions.values) {
+        s.sendInput(evt);
+      }
+    }
+  }
+
+  void _onKeyboardFocusChanged() {
+    if (!_keyboardFocus.hasFocus && !_keyboardCtrl.softFieldFocus.hasFocus) {
+      _resetAllModifiersSilently();
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.inactive) {
       _pausedOrHidden = true;
-      for (final evt in _modifiers.resetAll()) {
-        for (final s in _sessions.values) {
-          s.sendControl(evt);
-        }
-      }
+      _resetAllModifiersSilently();
       return;
     }
     if (state == AppLifecycleState.resumed && _pausedOrHidden) {
       _pausedOrHidden = false;
-      for (final evt in _modifiers.resetAll()) {
-        for (final s in _sessions.values) {
-          s.sendControl(evt);
-        }
-      }
+      _resetAllModifiersSilently();
       for (final s in _sessions.values) {
         unawaited(s.refreshOnResume());
       }
@@ -244,6 +251,7 @@ class _MultiSessionScreenState extends State<MultiSessionScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _keyboardFocus.removeListener(_onKeyboardFocusChanged);
     _keyboardFocus.dispose();
     _keyboardCtrl.dispose();
     for (final s in _sessions.values) {
@@ -494,6 +502,10 @@ class _MultiSessionScreenState extends State<MultiSessionScreen>
                         );
                       },
                       onPointerDown: (e) {
+                        if (!_keyboardCtrl.softFieldFocus.hasFocus &&
+                            !_keyboardFocus.hasFocus) {
+                          _keyboardFocus.requestFocus();
+                        }
                         if (!isFocused) {
                           setState(() {
                             _coord.focusPane(index,

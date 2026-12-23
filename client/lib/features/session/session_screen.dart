@@ -94,6 +94,7 @@ class _SessionScreenState extends State<SessionScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _keyboardFocus.addListener(_onKeyboardFocusChanged);
     _inputMode = widget.initialSettings.defaultInputMode;
     _audioMuted = widget.initialSettings.startAudioMuted;
     _qualityPreset = widget.initialSettings.qualityPreset;
@@ -347,6 +348,9 @@ class _SessionScreenState extends State<SessionScreen>
       ),
     );
     if (confirmed == true) {
+      if (action == PowerAction.lock) {
+        _resetModifiersSilently();
+      }
       _session.sendPowerCommand(action, confirmed: true);
     }
   }
@@ -891,22 +895,30 @@ class _SessionScreenState extends State<SessionScreen>
     }
   }
 
+  void _resetModifiersSilently() {
+    for (final evt in _modifiers.resetAll()) {
+      _session.sendInput(evt);
+    }
+  }
+
+  void _onKeyboardFocusChanged() {
+    if (!_keyboardFocus.hasFocus && !_keyboardCtrl.softFieldFocus.hasFocus) {
+      _resetModifiersSilently();
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.inactive) {
       _pausedOrHidden = true;
-      for (final evt in _modifiers.resetAll()) {
-        _session.sendControl(evt);
-      }
+      _resetModifiersSilently();
       return;
     }
     if (state == AppLifecycleState.resumed && _pausedOrHidden) {
       _pausedOrHidden = false;
-      for (final evt in _modifiers.resetAll()) {
-        _session.sendControl(evt);
-      }
+      _resetModifiersSilently();
       unawaited(_session.refreshOnResume());
     }
   }
@@ -914,6 +926,7 @@ class _SessionScreenState extends State<SessionScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _keyboardFocus.removeListener(_onKeyboardFocusChanged);
     _speech.stop();
     _twoFingerLongPressTimer?.cancel();
     _zoomController.dispose();
@@ -1023,6 +1036,10 @@ class _SessionScreenState extends State<SessionScreen>
                                     emit: _session.sendInput,
                                   ),
                                   onPointerDown: (e) {
+                                    if (!_keyboardCtrl.softFieldFocus.hasFocus &&
+                                        !_keyboardFocus.hasFocus) {
+                                      _keyboardFocus.requestFocus();
+                                    }
                                     _twoFingerHoldPointers.add(e.pointer);
                                     if (_twoFingerHoldPointers.length == 2) {
                                       _twoFingerLongPressTimer?.cancel();

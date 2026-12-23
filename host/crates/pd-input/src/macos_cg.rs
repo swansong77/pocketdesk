@@ -40,10 +40,23 @@ const K_CG_EVENT_OTHER_MOUSE_UP: u32 = 26;
 const K_CG_SCROLL_EVENT_UNIT_PIXEL: u32 = 0;
 
 // CGEventFlags / IOLLEvent NX masks (from SDK CGEventTypes.h / IOLLEvent.h).
+const CG_FLAG_NON_COALESCED: u64 = 0x0000_0100;
+const CG_FLAG_ALPHA_SHIFT: u64 = 0x0001_0000;
 const CG_FLAG_SHIFT: u64 = 0x0002_0000;
 const CG_FLAG_CONTROL: u64 = 0x0004_0000;
 const CG_FLAG_ALTERNATE: u64 = 0x0008_0000;
 const CG_FLAG_COMMAND: u64 = 0x0010_0000;
+
+const NX_DEVICE_LCTL: u64 = 0x0000_0001;
+const NX_DEVICE_LSHIFT: u64 = 0x0000_0002;
+const NX_DEVICE_RSHIFT: u64 = 0x0000_0004;
+const NX_DEVICE_LCMD: u64 = 0x0000_0008;
+const NX_DEVICE_RCMD: u64 = 0x0000_0010;
+const NX_DEVICE_LALT: u64 = 0x0000_0020;
+const NX_DEVICE_RALT: u64 = 0x0000_0040;
+const NX_DEVICE_RCTL: u64 = 0x0000_2000;
+
+const K_CG_EVENT_SOURCE_STATE_PRIVATE: i32 = -1;
 
 // IOKit ev_keymap.h NX_KEYTYPE_* constants.
 const NX_KEYTYPE_SOUND_UP: u32 = 0;
@@ -72,6 +85,7 @@ extern "C" {
 
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
+    fn CGEventSourceCreate(state_id: i32) -> *const c_void;
     fn CGEventCreate(source: *const c_void) -> *const c_void;
     fn CGEventGetLocation(event: *const c_void) -> CGPoint;
     fn CGEventCreateMouseEvent(
@@ -115,7 +129,19 @@ pub fn has_accessibility_permission() -> bool {
 pub struct MacOsCgInjector {
     left_down: bool,
     right_down: bool,
-    held_modifiers: u64,
+    held_device_flags: u64,
+    event_source: *const c_void,
+}
+
+unsafe impl Send for MacOsCgInjector {}
+
+impl Drop for MacOsCgInjector {
+    fn drop(&mut self) {
+        if !self.event_source.is_null() {
+            unsafe { CFRelease(self.event_source) };
+            self.event_source = std::ptr::null();
+        }
+    }
 }
 
 impl MacOsCgInjector {
@@ -125,11 +151,23 @@ impl MacOsCgInjector {
                 "macOS Accessibility permission not granted".into(),
             ));
         }
+        // Use a private event source so stale physical host modifiers/CapsLock
+        // do not bleed into synthetic remote keystrokes (especially on loginwindow).
+        let event_source = unsafe { CGEventSourceCreate(K_CG_EVENT_SOURCE_STATE_PRIVATE) };
         Ok(Self {
             left_down: false,
             right_down: false,
-            held_modifiers: 0,
+            held_device_flags: 0,
+            event_source,
         })
+    }
+
+    fn held_cg_flags(&self) -> u64 {
+        expand_device_flags(self.held_device_flags)
+    }
+
+    fn is_shift_held(&self) -> bool {
+        (self.held_device_flags & (NX_DEVICE_LSHIFT | NX_DEVICE_RSHIFT)) != 0
     }
 
     fn move_event_kind(&self) -> u32 {
@@ -169,19 +207,51 @@ impl MacOsCgInjector {
         }
     }
 
-    unsafe fn post_vk_tap(vk: u16, flags: u64) {
-        let ev_down = CGEventCreateKeyboardEvent(std::ptr::null(), vk, true);
+    unsafe fn post_vk_tap(&self, vk: u16, flags: u64) {
+        let ev_down = CGEventCreateKeyboardEvent(self.event_source, vk, true);
         if !ev_down.is_null() {
-            CGEventSetFlags(ev_down, flags);
+            CGEventSetFlags(ev_down, flags | CG_FLAG_NON_COALESCED);
             CGEventPost(K_CG_HID_EVENT_TAP, ev_down);
             CFRelease(ev_down);
         }
-        let ev_up = CGEventCreateKeyboardEvent(std::ptr::null(), vk, false);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let ev_up = CGEventCreateKeyboardEvent(self.event_source, vk, false);
         if !ev_up.is_null() {
-            CGEventSetFlags(ev_up, flags);
+            CGEventSetFlags(ev_up, flags | CG_FLAG_NON_COALESCED);
             CGEventPost(K_CG_HID_EVENT_TAP, ev_up);
             CFRelease(ev_up);
         }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+
+    unsafe fn post_vk_state(&self, vk: u16, down: bool, flags: u64) {
+        let ev = CGEventCreateKeyboardEvent(self.event_source, vk, down);
+        if !ev.is_null() {
+            CGEventSetFlags(ev, flags | CG_FLAG_NON_COALESCED);
+            CGEventPost(K_CG_HID_EVENT_TAP, ev);
+            CFRelease(ev);
+        }
+    }
+
+    unsafe fn post_unicode_char(&self, ch: char) {
+        let mut buf = [0u16; 2];
+        let encoded = ch.encode_utf16(&mut buf);
+        let ev_down = CGEventCreateKeyboardEvent(self.event_source, 0, true);
+        if !ev_down.is_null() {
+            CGEventSetFlags(ev_down, CG_FLAG_NON_COALESCED);
+            CGEventKeyboardSetUnicodeString(ev_down, encoded.len(), encoded.as_ptr());
+            CGEventPost(K_CG_HID_EVENT_TAP, ev_down);
+            CFRelease(ev_down);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let ev_up = CGEventCreateKeyboardEvent(self.event_source, 0, false);
+        if !ev_up.is_null() {
+            CGEventSetFlags(ev_up, CG_FLAG_NON_COALESCED);
+            CGEventKeyboardSetUnicodeString(ev_up, encoded.len(), encoded.as_ptr());
+            CGEventPost(K_CG_HID_EVENT_TAP, ev_up);
+            CFRelease(ev_up);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
     }
 
     unsafe fn post_media_key(nx_key: u32, down: bool) {
@@ -240,29 +310,151 @@ impl MacOsCgInjector {
     }
 }
 
-fn wire_modifiers_to_cg_flags(modifiers: u8) -> u64 {
-    let mut flags = 0u64;
-    if (modifiers & (1 << 0)) != 0 {
+fn expand_device_flags(device_flags: u64) -> u64 {
+    let mut flags = device_flags;
+    if (device_flags & (NX_DEVICE_LCTL | NX_DEVICE_RCTL)) != 0 {
         flags |= CG_FLAG_CONTROL;
     }
-    if (modifiers & (1 << 1)) != 0 {
+    if (device_flags & (NX_DEVICE_LALT | NX_DEVICE_RALT)) != 0 {
         flags |= CG_FLAG_ALTERNATE;
     }
-    if (modifiers & (1 << 2)) != 0 {
+    if (device_flags & (NX_DEVICE_LSHIFT | NX_DEVICE_RSHIFT)) != 0 {
         flags |= CG_FLAG_SHIFT;
     }
-    if (modifiers & (1 << 3)) != 0 {
+    if (device_flags & (NX_DEVICE_LCMD | NX_DEVICE_RCMD)) != 0 {
         flags |= CG_FLAG_COMMAND;
     }
     flags
 }
 
-fn modifier_flag_for_dom_code(code: &str) -> Option<u64> {
+fn wire_modifiers_to_cg_flags(modifiers: u8) -> u64 {
+    let mut flags = 0u64;
+    if (modifiers & (1 << 0)) != 0 {
+        flags |= CG_FLAG_CONTROL | NX_DEVICE_LCTL;
+    }
+    if (modifiers & (1 << 1)) != 0 {
+        flags |= CG_FLAG_ALTERNATE | NX_DEVICE_LALT;
+    }
+    if (modifiers & (1 << 2)) != 0 {
+        flags |= CG_FLAG_SHIFT | NX_DEVICE_LSHIFT;
+    }
+    if (modifiers & (1 << 3)) != 0 {
+        flags |= CG_FLAG_COMMAND | NX_DEVICE_LCMD;
+    }
+    flags
+}
+
+fn device_flag_for_dom_code(code: &str) -> Option<u64> {
     Some(match code {
-        "ControlLeft" | "ControlRight" => CG_FLAG_CONTROL,
-        "AltLeft" | "AltRight" => CG_FLAG_ALTERNATE,
-        "ShiftLeft" | "ShiftRight" => CG_FLAG_SHIFT,
-        "MetaLeft" | "MetaRight" => CG_FLAG_COMMAND,
+        "ControlLeft" => NX_DEVICE_LCTL,
+        "ControlRight" => NX_DEVICE_RCTL,
+        "AltLeft" => NX_DEVICE_LALT,
+        "AltRight" => NX_DEVICE_RALT,
+        "ShiftLeft" => NX_DEVICE_LSHIFT,
+        "ShiftRight" => NX_DEVICE_RSHIFT,
+        "MetaLeft" => NX_DEVICE_LCMD,
+        "MetaRight" => NX_DEVICE_RCMD,
+        _ => return None,
+    })
+}
+
+fn ascii_char_to_macos_vk(ch: char) -> Option<(u16, bool)> {
+    Some(match ch {
+        'a' => (0x00, false),
+        'A' => (0x00, true),
+        's' => (0x01, false),
+        'S' => (0x01, true),
+        'd' => (0x02, false),
+        'D' => (0x02, true),
+        'f' => (0x03, false),
+        'F' => (0x03, true),
+        'h' => (0x04, false),
+        'H' => (0x04, true),
+        'g' => (0x05, false),
+        'G' => (0x05, true),
+        'z' => (0x06, false),
+        'Z' => (0x06, true),
+        'x' => (0x07, false),
+        'X' => (0x07, true),
+        'c' => (0x08, false),
+        'C' => (0x08, true),
+        'v' => (0x09, false),
+        'V' => (0x09, true),
+        'b' => (0x0B, false),
+        'B' => (0x0B, true),
+        'q' => (0x0C, false),
+        'Q' => (0x0C, true),
+        'w' => (0x0D, false),
+        'W' => (0x0D, true),
+        'e' => (0x0E, false),
+        'E' => (0x0E, true),
+        'r' => (0x0F, false),
+        'R' => (0x0F, true),
+        'y' => (0x10, false),
+        'Y' => (0x10, true),
+        't' => (0x11, false),
+        'T' => (0x11, true),
+        '1' => (0x12, false),
+        '!' => (0x12, true),
+        '2' => (0x13, false),
+        '@' => (0x13, true),
+        '3' => (0x14, false),
+        '#' => (0x14, true),
+        '4' => (0x15, false),
+        '$' => (0x15, true),
+        '6' => (0x16, false),
+        '^' => (0x16, true),
+        '5' => (0x17, false),
+        '%' => (0x17, true),
+        '=' => (0x18, false),
+        '+' => (0x18, true),
+        '9' => (0x19, false),
+        '(' => (0x19, true),
+        '7' => (0x1A, false),
+        '&' => (0x1A, true),
+        '-' => (0x1B, false),
+        '_' => (0x1B, true),
+        '8' => (0x1C, false),
+        '*' => (0x1C, true),
+        '0' => (0x1D, false),
+        ')' => (0x1D, true),
+        ']' => (0x1E, false),
+        '}' => (0x1E, true),
+        'o' => (0x1F, false),
+        'O' => (0x1F, true),
+        'u' => (0x20, false),
+        'U' => (0x20, true),
+        '[' => (0x21, false),
+        '{' => (0x21, true),
+        'i' => (0x22, false),
+        'I' => (0x22, true),
+        'p' => (0x23, false),
+        'P' => (0x23, true),
+        'l' => (0x25, false),
+        'L' => (0x25, true),
+        'j' => (0x26, false),
+        'J' => (0x26, true),
+        '\'' => (0x27, false),
+        '"' => (0x27, true),
+        'k' => (0x28, false),
+        'K' => (0x28, true),
+        ';' => (0x29, false),
+        ':' => (0x29, true),
+        '\\' => (0x2A, false),
+        '|' => (0x2A, true),
+        ',' => (0x2B, false),
+        '<' => (0x2B, true),
+        '/' => (0x2C, false),
+        '?' => (0x2C, true),
+        'n' => (0x2D, false),
+        'N' => (0x2D, true),
+        'm' => (0x2E, false),
+        'M' => (0x2E, true),
+        '.' => (0x2F, false),
+        '>' => (0x2F, true),
+        ' ' => (0x31, false),
+        '`' => (0x32, false),
+        '~' => (0x32, true),
         _ => return None,
     })
 }
@@ -398,69 +590,87 @@ impl InputInjector for MacOsCgInjector {
                     }
                     let vk = dom_code_to_macos_vk(code)
                         .ok_or_else(|| InputError::UnknownKey(code.clone()))?;
-                    if let Some(mod_flag) = modifier_flag_for_dom_code(code) {
+                    let is_modifier_key = device_flag_for_dom_code(code).is_some();
+                    if let Some(dev_flag) = device_flag_for_dom_code(code) {
                         if *down {
-                            self.held_modifiers |= mod_flag;
+                            self.held_device_flags |= dev_flag;
                         } else {
-                            self.held_modifiers &= !mod_flag;
+                            self.held_device_flags &= !dev_flag;
                         }
                     }
-                    let active_flags = self.held_modifiers | wire_modifiers_to_cg_flags(*modifiers);
-                    let ev = CGEventCreateKeyboardEvent(std::ptr::null(), vk, *down);
-                    if !ev.is_null() {
-                        CGEventSetFlags(ev, active_flags);
-                        CGEventPost(K_CG_HID_EVENT_TAP, ev);
-                        CFRelease(ev);
+                    let mut active_flags =
+                        self.held_cg_flags() | wire_modifiers_to_cg_flags(*modifiers);
+                    if vk == 0x39 && *down {
+                        active_flags |= CG_FLAG_ALPHA_SHIFT;
                     }
+                    if is_modifier_key {
+                        // When releasing a modifier key, do not re-inject the releasing key's own bit.
+                        if !*down {
+                            active_flags = self.held_cg_flags();
+                        }
+                    }
+                    self.post_vk_state(vk, *down, active_flags);
                 }
                 InputMessage::TextInput { text } => {
+                    // Use genuine virtual keycode events for printable ASCII so macOS
+                    // loginwindow / NSSecureTextField (Secure Keyboard Entry) accepts
+                    // every character instead of stripping CGEventKeyboardSetUnicodeString.
+                    let sticky_shift = self.is_shift_held();
+                    let mut synthetic_shift_down = false;
                     for seg in split_text_segments(text) {
                         match seg {
                             TextSegment::SpecialVk(vk) => {
-                                Self::post_vk_tap(vk, self.held_modifiers);
+                                if synthetic_shift_down {
+                                    self.post_vk_state(0x38, false, 0);
+                                    std::thread::sleep(std::time::Duration::from_millis(2));
+                                    synthetic_shift_down = false;
+                                }
+                                self.post_vk_tap(vk, self.held_cg_flags());
                             }
                             TextSegment::Text(chunk) => {
-                                let utf16: Vec<u16> = chunk.encode_utf16().collect();
-                                // CoreGraphics caps Unicode keyboard string payloads at ~20 UTF-16 units.
-                                for part in utf16.chunks(20) {
-                                    let ev_down =
-                                        CGEventCreateKeyboardEvent(std::ptr::null(), 0, true);
-                                    if !ev_down.is_null() {
-                                        CGEventSetFlags(ev_down, 0);
-                                        CGEventKeyboardSetUnicodeString(
-                                            ev_down,
-                                            part.len(),
-                                            part.as_ptr(),
-                                        );
-                                        CGEventPost(K_CG_HID_EVENT_TAP, ev_down);
-                                        CFRelease(ev_down);
-                                    }
-                                    let ev_up =
-                                        CGEventCreateKeyboardEvent(std::ptr::null(), 0, false);
-                                    if !ev_up.is_null() {
-                                        CGEventSetFlags(ev_up, 0);
-                                        CGEventKeyboardSetUnicodeString(
-                                            ev_up,
-                                            part.len(),
-                                            part.as_ptr(),
-                                        );
-                                        CGEventPost(K_CG_HID_EVENT_TAP, ev_up);
-                                        CFRelease(ev_up);
+                                for ch in chunk.chars() {
+                                    if let Some((vk, needs_shift)) = ascii_char_to_macos_vk(ch) {
+                                        let want_shift = needs_shift || sticky_shift;
+                                        if want_shift && !sticky_shift && !synthetic_shift_down {
+                                            self.post_vk_state(
+                                                0x38,
+                                                true,
+                                                CG_FLAG_SHIFT | NX_DEVICE_LSHIFT,
+                                            );
+                                            std::thread::sleep(std::time::Duration::from_millis(2));
+                                            synthetic_shift_down = true;
+                                        } else if !want_shift && synthetic_shift_down {
+                                            self.post_vk_state(0x38, false, 0);
+                                            std::thread::sleep(std::time::Duration::from_millis(2));
+                                            synthetic_shift_down = false;
+                                        }
+                                        let flags = if want_shift {
+                                            CG_FLAG_SHIFT | NX_DEVICE_LSHIFT
+                                        } else {
+                                            0
+                                        };
+                                        self.post_vk_tap(vk, flags);
+                                    } else {
+                                        if synthetic_shift_down {
+                                            self.post_vk_state(0x38, false, 0);
+                                            std::thread::sleep(std::time::Duration::from_millis(2));
+                                            synthetic_shift_down = false;
+                                        }
+                                        self.post_unicode_char(ch);
                                     }
                                 }
                             }
                         }
                     }
+                    if synthetic_shift_down {
+                        self.post_vk_state(0x38, false, 0);
+                        std::thread::sleep(std::time::Duration::from_millis(2));
+                    }
                 }
                 InputMessage::ModifierReset => {
-                    self.held_modifiers = 0;
+                    self.held_device_flags = 0;
                     for vk in [54u16, 55, 56, 58, 59, 60, 61, 62] {
-                        let ev = CGEventCreateKeyboardEvent(std::ptr::null(), vk, false);
-                        if !ev.is_null() {
-                            CGEventSetFlags(ev, 0);
-                            CGEventPost(K_CG_HID_EVENT_TAP, ev);
-                            CFRelease(ev);
-                        }
+                        self.post_vk_state(vk, false, 0);
                     }
                 }
             }
@@ -604,7 +814,22 @@ mod tests {
         assert_eq!(dom_code_to_nx_media_key("MediaPlayPause"), Some(NX_KEYTYPE_PLAY));
         assert_eq!(
             wire_modifiers_to_cg_flags(0b1111),
-            CG_FLAG_CONTROL | CG_FLAG_ALTERNATE | CG_FLAG_SHIFT | CG_FLAG_COMMAND
+            CG_FLAG_CONTROL
+                | NX_DEVICE_LCTL
+                | CG_FLAG_ALTERNATE
+                | NX_DEVICE_LALT
+                | CG_FLAG_SHIFT
+                | NX_DEVICE_LSHIFT
+                | CG_FLAG_COMMAND
+                | NX_DEVICE_LCMD
+        );
+        // Holding both left and right Shift and releasing left keeps Shift active.
+        let both_shift = NX_DEVICE_LSHIFT | NX_DEVICE_RSHIFT;
+        let only_right_shift = both_shift & !NX_DEVICE_LSHIFT;
+        assert_eq!(expand_device_flags(only_right_shift) & CG_FLAG_SHIFT, CG_FLAG_SHIFT);
+        assert_eq!(
+            expand_device_flags(only_right_shift & !NX_DEVICE_RSHIFT) & CG_FLAG_SHIFT,
+            0
         );
         assert_eq!(
             split_text_segments("ls -la\r\npwd\t"),
@@ -615,5 +840,28 @@ mod tests {
                 TextSegment::SpecialVk(0x30),
             ]
         );
+    }
+
+    #[test]
+    fn maps_all_printable_ascii_passcode_chars_to_real_macos_vks() {
+        for b in 32u8..=126u8 {
+            let ch = b as char;
+            let mapped = ascii_char_to_macos_vk(ch);
+            assert!(mapped.is_some(), "missing macOS vk mapping for ASCII {ch:?}");
+            let (vk, needs_shift) = mapped.unwrap();
+            if ch != 'a' && ch != 'A' {
+                assert_ne!(vk, 0, "char {ch:?} must not fall back to vk 0");
+            }
+            if ch.is_ascii_uppercase() {
+                assert!(needs_shift, "uppercase {ch:?} must set shift");
+            }
+            if ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == ' ' {
+                assert!(!needs_shift, "plain char {ch:?} must not set shift");
+            }
+        }
+        assert_eq!(ascii_char_to_macos_vk('P'), Some((0x23, true)));
+        assert_eq!(ascii_char_to_macos_vk('@'), Some((0x13, true)));
+        assert_eq!(ascii_char_to_macos_vk('!'), Some((0x12, true)));
+        assert_eq!(ascii_char_to_macos_vk('0'), Some((0x1D, false)));
     }
 }

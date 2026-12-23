@@ -55,21 +55,82 @@ class RemoteKeyboardController {
     }
   }
 
+  static int _modifierBitForDomCode(String code) {
+    switch (code) {
+      case 'ControlLeft':
+      case 'ControlRight':
+        return ModifierKey.ctrl.bitMask;
+      case 'AltLeft':
+      case 'AltRight':
+        return ModifierKey.alt.bitMask;
+      case 'ShiftLeft':
+      case 'ShiftRight':
+        return ModifierKey.shift.bitMask;
+      case 'MetaLeft':
+      case 'MetaRight':
+        return ModifierKey.meta.bitMask;
+      default:
+        return 0;
+    }
+  }
+
+  static int hardwareModifierBitMask({String? releasingDomCode}) {
+    final hw = HardwareKeyboard.instance;
+    var mask = 0;
+    if (hw.isControlPressed) mask |= ModifierKey.ctrl.bitMask;
+    if (hw.isAltPressed) mask |= ModifierKey.alt.bitMask;
+    if (hw.isShiftPressed) mask |= ModifierKey.shift.bitMask;
+    if (hw.isMetaPressed) mask |= ModifierKey.meta.bitMask;
+
+    if (releasingDomCode != null) {
+      final pressed = hw.physicalKeysPressed;
+      if (releasingDomCode == 'ControlLeft' &&
+          !pressed.contains(PhysicalKeyboardKey.controlRight)) {
+        mask &= ~ModifierKey.ctrl.bitMask;
+      } else if (releasingDomCode == 'ControlRight' &&
+          !pressed.contains(PhysicalKeyboardKey.controlLeft)) {
+        mask &= ~ModifierKey.ctrl.bitMask;
+      } else if (releasingDomCode == 'AltLeft' &&
+          !pressed.contains(PhysicalKeyboardKey.altRight)) {
+        mask &= ~ModifierKey.alt.bitMask;
+      } else if (releasingDomCode == 'AltRight' &&
+          !pressed.contains(PhysicalKeyboardKey.altLeft)) {
+        mask &= ~ModifierKey.alt.bitMask;
+      } else if (releasingDomCode == 'ShiftLeft' &&
+          !pressed.contains(PhysicalKeyboardKey.shiftRight)) {
+        mask &= ~ModifierKey.shift.bitMask;
+      } else if (releasingDomCode == 'ShiftRight' &&
+          !pressed.contains(PhysicalKeyboardKey.shiftLeft)) {
+        mask &= ~ModifierKey.shift.bitMask;
+      } else if (releasingDomCode == 'MetaLeft' &&
+          !pressed.contains(PhysicalKeyboardKey.metaRight)) {
+        mask &= ~ModifierKey.meta.bitMask;
+      } else if (releasingDomCode == 'MetaRight' &&
+          !pressed.contains(PhysicalKeyboardKey.metaLeft)) {
+        mask &= ~ModifierKey.meta.bitMask;
+      }
+    }
+    return mask;
+  }
+
   void sendShortcut(List<String> keys, {required InputEmitter emit}) {
+    var runningMask = 0;
     for (final k in keys) {
+      runningMask |= _modifierBitForDomCode(k);
       emit({
         'type': 'key_event',
         'code': k,
         'down': true,
-        'modifiers': 0,
+        'modifiers': runningMask,
       });
     }
     for (final k in keys.reversed) {
+      runningMask &= ~_modifierBitForDomCode(k);
       emit({
         'type': 'key_event',
         'code': k,
         'down': false,
-        'modifiers': 0,
+        'modifiers': runningMask,
       });
     }
   }
@@ -117,11 +178,14 @@ class RemoteKeyboardController {
     }
     final isDown = event is KeyDownEvent || event is KeyRepeatEvent;
     if (isDown || event is KeyUpEvent) {
+      final hwMask = hardwareModifierBitMask(
+        releasingDomCode: event is KeyUpEvent ? domCode : null,
+      );
       emit({
         'type': 'key_event',
         'code': domCode,
         'down': isDown,
-        'modifiers': modifiers.activeBitMask,
+        'modifiers': modifiers.activeBitMask | hwMask,
       });
     }
   }
@@ -330,6 +394,7 @@ class _SoftKeyboardBarState extends State<SoftKeyboardBar> {
                         focusNode: widget.controller.softFieldFocus,
                         autocorrect: false,
                         enableSuggestions: false,
+                        textCapitalization: TextCapitalization.none,
                         textInputAction: TextInputAction.send,
                         onChanged: (val) {
                           widget.controller.handleSoftTextChange(

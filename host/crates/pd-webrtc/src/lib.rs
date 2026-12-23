@@ -559,7 +559,14 @@ async fn handle_control_message(
         }
         ControlMessage::BiometricUnlock { password } => {
             let mut guard = injector.lock().await;
+            let _ = guard.inject(&InputMessage::ModifierReset);
+            drop(guard);
+            tokio::time::sleep(Duration::from_millis(8)).await;
+            let mut guard = injector.lock().await;
             let _ = guard.inject(&InputMessage::TextInput { text: password });
+            drop(guard);
+            tokio::time::sleep(Duration::from_millis(12)).await;
+            let mut guard = injector.lock().await;
             let _ = guard.inject(&InputMessage::KeyEvent {
                 code: "Enter".into(),
                 down: true,

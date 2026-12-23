@@ -421,6 +421,29 @@ void main() {
       session.requestKeyframe();
       await session.refreshOnResume();
     });
+
+    test('sendShortcut emits running modifier bitmasks cleanly', () {
+      final events = <Map<String, dynamic>>[];
+      final mods = StickyModifierController();
+      final ctrl = RemoteKeyboardController(modifiers: mods);
+      addTearDown(ctrl.dispose);
+
+      ctrl.sendShortcut(
+        const ['MetaLeft', 'ShiftLeft', 'KeyP'],
+        emit: events.add,
+      );
+      expect(
+        events.map((e) => '${e['code']}:${e['down']}:${e['modifiers']}').toList(),
+        [
+          'MetaLeft:true:8',
+          'ShiftLeft:true:12',
+          'KeyP:true:12',
+          'KeyP:false:12',
+          'ShiftLeft:false:8',
+          'MetaLeft:false:0',
+        ],
+      );
+    });
   });
 }
 
