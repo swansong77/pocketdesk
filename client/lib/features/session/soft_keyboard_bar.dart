@@ -81,6 +81,9 @@ class RemoteKeyboardController {
     if (hw.isAltPressed) mask |= ModifierKey.alt.bitMask;
     if (hw.isShiftPressed) mask |= ModifierKey.shift.bitMask;
     if (hw.isMetaPressed) mask |= ModifierKey.meta.bitMask;
+    if (hw.lockModesEnabled.contains(KeyboardLockMode.capsLock)) {
+      mask |= 1 << 4;
+    }
 
     if (releasingDomCode != null) {
       final pressed = hw.physicalKeysPressed;

@@ -444,6 +444,15 @@ void main() {
         ],
       );
     });
+
+    test('hardwareModifierBitMask handles idle and release masking safely', () {
+      expect(
+        RemoteKeyboardController.hardwareModifierBitMask(
+          releasingDomCode: 'ShiftLeft',
+        ),
+        0,
+      );
+    });
   });
 }
 

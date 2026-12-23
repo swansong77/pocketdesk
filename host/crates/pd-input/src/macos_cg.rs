@@ -207,10 +207,15 @@ impl MacOsCgInjector {
         }
     }
 
-    unsafe fn post_vk_tap(&self, vk: u16, flags: u64) {
+    unsafe fn post_vk_tap_with_char(&self, vk: u16, flags: u64, ch: Option<char>) {
+        let mut buf = [0u16; 2];
+        let encoded = ch.map(|c| c.encode_utf16(&mut buf));
         let ev_down = CGEventCreateKeyboardEvent(self.event_source, vk, true);
         if !ev_down.is_null() {
             CGEventSetFlags(ev_down, flags | CG_FLAG_NON_COALESCED);
+            if let Some(ref u) = encoded {
+                CGEventKeyboardSetUnicodeString(ev_down, u.len(), u.as_ptr());
+            }
             CGEventPost(K_CG_HID_EVENT_TAP, ev_down);
             CFRelease(ev_down);
         }
@@ -218,10 +223,17 @@ impl MacOsCgInjector {
         let ev_up = CGEventCreateKeyboardEvent(self.event_source, vk, false);
         if !ev_up.is_null() {
             CGEventSetFlags(ev_up, flags | CG_FLAG_NON_COALESCED);
+            if let Some(ref u) = encoded {
+                CGEventKeyboardSetUnicodeString(ev_up, u.len(), u.as_ptr());
+            }
             CGEventPost(K_CG_HID_EVENT_TAP, ev_up);
             CFRelease(ev_up);
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+
+    unsafe fn post_vk_tap(&self, vk: u16, flags: u64) {
+        self.post_vk_tap_with_char(vk, flags, None);
     }
 
     unsafe fn post_vk_state(&self, vk: u16, down: bool, flags: u64) {
@@ -340,6 +352,9 @@ fn wire_modifiers_to_cg_flags(modifiers: u8) -> u64 {
     }
     if (modifiers & (1 << 3)) != 0 {
         flags |= CG_FLAG_COMMAND | NX_DEVICE_LCMD;
+    }
+    if (modifiers & (1 << 4)) != 0 {
+        flags |= CG_FLAG_ALPHA_SHIFT;
     }
     flags
 }
@@ -649,7 +664,7 @@ impl InputInjector for MacOsCgInjector {
                                         } else {
                                             0
                                         };
-                                        self.post_vk_tap(vk, flags);
+                                        self.post_vk_tap_with_char(vk, flags, Some(ch));
                                     } else {
                                         if synthetic_shift_down {
                                             self.post_vk_state(0x38, false, 0);
@@ -822,6 +837,10 @@ mod tests {
                 | NX_DEVICE_LSHIFT
                 | CG_FLAG_COMMAND
                 | NX_DEVICE_LCMD
+        );
+        assert_eq!(
+            wire_modifiers_to_cg_flags(0b10000),
+            CG_FLAG_ALPHA_SHIFT
         );
         // Holding both left and right Shift and releasing left keeps Shift active.
         let both_shift = NX_DEVICE_LSHIFT | NX_DEVICE_RSHIFT;
