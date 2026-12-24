@@ -23,6 +23,7 @@ import '../../core/protocol/identity_store.dart';
 import '../../core/protocol/models.dart';
 import '../../core/transport/webrtc_session.dart';
 import '../settings/dock_editor_sheet.dart';
+import '../settings/logs_viewer_sheet.dart';
 import 'letterbox_panels.dart';
 import 'movable_dock.dart';
 import 'multi_session_screen.dart';
@@ -822,6 +823,20 @@ class _SessionScreenState extends State<SessionScreen>
                   onTap: () {
                     Navigator.pop(ctx);
                     _resetZoomFit();
+                  },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.article_outlined),
+                  title: const Text('View Client Logs & Diagnostics'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    showModalBottomSheet<void>(
+                      context: context,
+                      isScrollControlled: true,
+                      backgroundColor: Colors.transparent,
+                      builder: (_) => const LogsViewerSheet(),
+                    );
                   },
                 ),
                 ListTile(

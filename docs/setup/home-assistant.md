@@ -19,7 +19,7 @@ Works natively with PocketDesk's **Wake** button, Ed25519 mutual authentication,
 
 ### 2. Install & Start the Add-on
 1. Find **PocketDesk WoL Proxy** and click **Install**.
-   - *First install compiles `pd-agent` inside Docker (`aarch64`/`armv7`/`amd64`). On a Raspberry Pi 4/5 this takes ~5–10 minutes once.*
+   - *Uses prebuilt multi-arch images (`ghcr.io/swansong77/pocketdesk-wol-proxy-{arch}` for `aarch64` / `amd64`), built via `.github/workflows/ha-addon-images.yml` so install takes ~10 seconds with zero compiling on your Raspberry Pi.*
 2. Toggle ON:
    - **Start on boot**
    - **Watchdog**
@@ -76,6 +76,16 @@ button:
 Reload YAML (or restart Home Assistant). You can trigger that button from HA dashboards, Siri/Google Assistant, or automations—while **Option A** powers PocketDesk's built-in **Wake → Poll → Auto-Connect** button directly.
 
 ---
+
+## Checking Server & Client Logs
+- **Home Assistant Add-on (UI):** Open **Settings → Add-ons → PocketDesk WoL Proxy → Log**.
+- **Home Assistant Terminal:**
+  ```bash
+  ha addons logs --lines 100 local_pocketdesk_wol_proxy  # or use the slug from 'ha addons list'
+  ha supervisor logs --lines 100
+  ```
+- **Any Linux / macOS / HA host:** Run `./scripts/view-logs.sh` (supports `-f`, `-n 200`, `--errors`, and `--clear` on macOS).
+- **PocketDesk Client (all platforms):** Open **Settings → Logs & Diagnostics** (or **Session Menu → View Client Logs & Diagnostics**) to filter (`All` / `Warnings+` / `Errors`) and **Copy** timestamped logs.
 
 ## Troubleshooting
 | Issue | Fix |

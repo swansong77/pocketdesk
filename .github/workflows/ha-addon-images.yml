@@ -1,0 +1,60 @@
+name: Build Home Assistant WoL Proxy Images
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "ha-addon-wol-proxy/**"
+      - "host/**"
+      - ".github/workflows/ha-addon-images.yml"
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-ha-image:
+    name: HA Add-on Image (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read add-on version
+        id: meta
+        run: |
+          VERSION="$(grep -E '^version:' ha-addon-wol-proxy/config.yaml | head -n 1 | sed -E 's/version:[[:space:]]*"?([^"]+)"?/\1/')"
+          OWNER="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${OWNER}/pocketdesk-wol-proxy-${{ matrix.arch }}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: ha-addon-wol-proxy
+          file: ha-addon-wol-proxy/Dockerfile
+          push: true
+          build-args: |
+            POCKETDESK_REF=${{ github.sha }}
+          tags: |
+            ${{ steps.meta.outputs.image }}:latest
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}

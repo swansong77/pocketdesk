@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
+import '../config/app_logger.dart';
 import '../protocol/identity_store.dart';
 import '../protocol/models.dart';
 import '../protocol/signaling_client.dart';
@@ -128,6 +129,10 @@ class PocketDeskSession {
     if (_disposed) return;
 
     _emitStatus('Authenticating...');
+    AppLogger.info(
+      'session',
+      'Connecting to ${host.name} at $endpointHost:$port (${connectionPath.name})',
+    );
 
     final signaling = await SignalingClient.connect(endpointHost, port);
     _signaling = signaling;
@@ -141,6 +146,10 @@ class PocketDeskSession {
         _hostVersionCtrl.add(authVersion);
       }
     }
+    AppLogger.info(
+      'session',
+      'Authenticated with ${host.name} (host_version=${authVersion ?? "unknown"})',
+    );
     if (_disposed) {
       await _closeTransport();
       return;
@@ -156,6 +165,7 @@ class PocketDeskSession {
 
     pc.onConnectionState = (state) {
       if (_disposed || _closingTransport) return;
+      AppLogger.info('webrtc', 'PeerConnection state -> ${state.name}');
       switch (state) {
         case RTCPeerConnectionState.RTCPeerConnectionStateConnected:
           _disconnectGraceTimer?.cancel();
@@ -330,6 +340,14 @@ class PocketDeskSession {
         _powerAckCtrl.add(data);
         break;
       case 'host_special_ack':
+        final ok = data['ok'] == true;
+        final msgText = data['message'] as String? ?? '';
+        final cmd = data['command'] as String? ?? 'unknown';
+        AppLogger.log(
+          ok ? AppLogLevel.info : AppLogLevel.warn,
+          'control',
+          'host_special_ack ($cmd, ok=$ok): $msgText',
+        );
         _hostSpecialAckCtrl.add(data);
         break;
       case 'apps_list':

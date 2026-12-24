@@ -7,6 +7,7 @@ import '../../core/config/app_settings.dart';
 import '../../core/config/app_version.dart';
 import '../../core/protocol/identity_store.dart';
 import '../../core/protocol/models.dart';
+import 'logs_viewer_sheet.dart';
 
 class AppSettingsSheet extends StatefulWidget {
   final AppSettings initialSettings;
@@ -289,6 +290,21 @@ class _AppSettingsSheetState extends State<AppSettingsSheet> {
                   widget.onOpenGettingStarted!();
                 },
               ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.article_outlined),
+              title: const Text('Logs & Diagnostics'),
+              subtitle: const Text(
+                'Inspect or copy client connection, WebRTC, and wake logs',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => showModalBottomSheet<void>(
+                context: context,
+                isScrollControlled: true,
+                backgroundColor: Colors.transparent,
+                builder: (_) => const LogsViewerSheet(),
+              ),
+            ),
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.terminal_outlined),

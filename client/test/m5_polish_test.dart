@@ -6,6 +6,7 @@ import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pocketdesk_client/app/theme.dart';
+import 'package:pocketdesk_client/core/config/app_logger.dart';
 import 'package:pocketdesk_client/core/config/app_settings.dart';
 import 'package:pocketdesk_client/core/config/app_version.dart';
 import 'package:pocketdesk_client/core/config/dock_config.dart';
@@ -84,6 +85,22 @@ void main() {
         'pairing_active': true,
       });
       expect(legacy.hostVersion, isNull);
+    });
+  });
+
+  group('AppLogger', () {
+    test('buffers, filters, and formats diagnostic logs', () {
+      AppLogger.clear();
+      AppLogger.info('session', 'Connected');
+      AppLogger.warn('webrtc', 'Packet loss');
+      AppLogger.error('wake', 'Proxy timeout');
+      expect(AppLogger.entries.length, 3);
+      final warnPlus = AppLogger.formatAll(minLevel: AppLogLevel.warn);
+      expect(warnPlus.contains('Packet loss'), isTrue);
+      expect(warnPlus.contains('Proxy timeout'), isTrue);
+      expect(warnPlus.contains('Connected'), isFalse);
+      AppLogger.clear();
+      expect(AppLogger.entries, isEmpty);
     });
   });
 

@@ -103,6 +103,10 @@ Download the latest release binaries from **[GitHub Releases](https://github.com
 
 ## Troubleshooting
 
+**Checking Logs Anytime:**
+- **Client (Android / iOS / macOS / Windows / Linux):** Open **Settings → Logs & Diagnostics** (or **Session Menu → View Client Logs & Diagnostics**) to filter and copy live logs.
+- **Host / Server:** Run `./scripts/view-logs.sh` (`-f` to follow, `--errors` for warnings/errors, `--clear` to truncate oversized macOS logs), check the **Home Assistant Add-on Log tab**, or use `journalctl -u pocketdesk-wol-proxy.service` (Linux) / `~/Library/Logs/PocketDesk/` (macOS).
+
 | Symptom | Fix |
 |---|---|
 | Camera error during QR scan | Grant Camera permission in OS Settings, or use **6-Digit Quick Code** / **Paste JSON**. |
