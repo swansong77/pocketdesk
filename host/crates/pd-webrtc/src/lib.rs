@@ -551,6 +551,81 @@ async fn handle_control_message(
         ControlMessage::RequestKeyframe => {
             *force_kf.lock().await = true;
         }
+        ControlMessage::WakeDisplay => {
+            let (ack, monitors_msg) = {
+                let mut cap = capturer.lock().await;
+                let res = cap.wake_display();
+                *force_kf.lock().await = true;
+                let monitors_msg = cap.list_monitors().ok().map(|monitors| {
+                    ControlMessage::MonitorsList {
+                        monitors,
+                        active_id: cap.active_monitor_id().to_string(),
+                    }
+                });
+                let ack = match res {
+                    Ok(message) => ControlMessage::HostSpecialAck {
+                        command: "wake_display".into(),
+                        ok: true,
+                        message,
+                    },
+                    Err(message) => ControlMessage::HostSpecialAck {
+                        command: "wake_display".into(),
+                        ok: false,
+                        message,
+                    },
+                };
+                (ack, monitors_msg)
+            };
+            if let Some(m) = monitors_msg {
+                if let Ok(json) = serde_json::to_string(&m) {
+                    let _ = dc.send_text(json).await;
+                }
+            }
+            if let Ok(json) = serde_json::to_string(&ack) {
+                let _ = dc.send_text(json).await;
+            }
+        }
+        ControlMessage::SleepDisplay => {
+            let ack = {
+                let mut cap = capturer.lock().await;
+                *force_kf.lock().await = true;
+                match cap.sleep_display() {
+                    Ok(message) => ControlMessage::HostSpecialAck {
+                        command: "sleep_display".into(),
+                        ok: true,
+                        message,
+                    },
+                    Err(message) => ControlMessage::HostSpecialAck {
+                        command: "sleep_display".into(),
+                        ok: false,
+                        message,
+                    },
+                }
+            };
+            if let Ok(json) = serde_json::to_string(&ack) {
+                let _ = dc.send_text(json).await;
+            }
+        }
+        ControlMessage::SetKeepAwake { enabled } => {
+            let ack = {
+                let mut cap = capturer.lock().await;
+                match cap.set_keep_awake(enabled) {
+                    Ok(message) => ControlMessage::HostSpecialAck {
+                        command: "set_keep_awake".into(),
+                        ok: true,
+                        message,
+                    },
+                    Err(message) => ControlMessage::HostSpecialAck {
+                        command: "set_keep_awake".into(),
+                        ok: false,
+                        message,
+                    },
+                }
+            };
+            if let Ok(json) = serde_json::to_string(&ack) {
+                let _ = dc.send_text(json).await;
+            }
+        }
         ControlMessage::SetStreamQuality {
             target_fps,
             max_bitrate_kbps,

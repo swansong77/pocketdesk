@@ -6,7 +6,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use pd_protocol::MonitorInfo;
 use tracing::info;
 
-use crate::macos_virtual_display::{is_display_asleep, VirtualDisplayGuard};
+use crate::macos_virtual_display::{
+    is_display_asleep, sleep_macos_display, wake_macos_display, KeepAwakeGuard, VirtualDisplayGuard,
+};
 use crate::{CaptureError, CapturedFrame, PixelFormat, ScreenCapturer};
 
 #[repr(C)]
@@ -102,7 +104,9 @@ pub struct MacOsCapturer {
     physical_dims: (u32, u32),
     null_frames: u32,
     virtual_display: Option<VirtualDisplayGuard>,
+    keep_awake: Option<KeepAwakeGuard>,
     last_vd_attempt: Option<Instant>,
+    wake_suppress_until: Option<Instant>,
 }
 
 impl MacOsCapturer {
@@ -128,7 +132,9 @@ impl MacOsCapturer {
             displays,
             null_frames: 0,
             virtual_display: None,
+            keep_awake: None,
             last_vd_attempt: None,
+            wake_suppress_until: None,
         })
     }
 
@@ -184,6 +190,13 @@ impl MacOsCapturer {
         }
 
         if self
+            .wake_suppress_until
+            .is_some_and(|until| Instant::now() < until)
+        {
+            return;
+        }
+
+        if self
             .last_vd_attempt
             .is_some_and(|t| t.elapsed() < Duration::from_secs(2))
         {
@@ -210,6 +223,7 @@ impl MacOsCapturer {
 impl Drop for MacOsCapturer {
     fn drop(&mut self) {
         self.virtual_display = None;
+        self.keep_awake = None;
     }
 }
 
@@ -246,6 +260,7 @@ impl ScreenCapturer for MacOsCapturer {
     }
 
     fn release_virtual_display(&mut self) {
+        self.keep_awake = None;
         if self.virtual_display.take().is_some() {
             self.active_did = self.physical_did;
             self.active_id = format!("cg-{}", self.physical_did);
@@ -254,6 +269,35 @@ impl ScreenCapturer for MacOsCapturer {
 
     fn is_active_display_asleep(&self) -> bool {
         self.virtual_display.is_none() && is_display_asleep(self.physical_did)
+    }
+
+    fn wake_display(&mut self) -> Result<String, String> {
+        let res = wake_macos_display();
+        self.virtual_display = None;
+        self.active_did = self.physical_did;
+        self.active_id = format!("cg-{}", self.physical_did);
+        self.wake_suppress_until = Some(Instant::now() + Duration::from_secs(15));
+        self.null_frames = 0;
+        self.refresh_displays_after_wake();
+        res
+    }
+
+    fn sleep_display(&mut self) -> Result<String, String> {
+        self.wake_suppress_until = None;
+        self.keep_awake = None;
+        sleep_macos_display()
+    }
+
+    fn set_keep_awake(&mut self, enabled: bool) -> Result<String, String> {
+        if enabled {
+            if self.keep_awake.is_none() {
+                self.keep_awake = Some(KeepAwakeGuard::acquire()?);
+            }
+            Ok("Keep Display Awake enabled for this session".into())
+        } else {
+            self.keep_awake = None;
+            Ok("Keep Display Awake disabled".into())
+        }
     }
 
     fn capture_frame(&mut self, _timeout_ms: u32) -> Result<Option<CapturedFrame>, CaptureError> {

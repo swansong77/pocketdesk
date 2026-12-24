@@ -415,10 +415,14 @@ void main() {
 
       // Should not throw when data channel/renderer are uninitialized.
       session.requestKeyframe();
+      session.wakeDisplay();
+      session.sleepDisplay();
+      session.setKeepAwake(true);
       await session.refreshOnResume();
       await session.dispose();
       // Subsequent calls after dispose must be safe no-ops.
       session.requestKeyframe();
+      session.wakeDisplay();
       await session.refreshOnResume();
     });
 

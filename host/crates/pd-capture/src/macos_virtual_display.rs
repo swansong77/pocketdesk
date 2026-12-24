@@ -19,6 +19,36 @@ extern "C" {
     fn CGDisplayIsAsleep(display: u32) -> u32;
 }
 
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    fn CFStringCreateWithCString(
+        alloc: *const c_void,
+        c_str: *const c_char,
+        encoding: u32,
+    ) -> *const c_void;
+    fn CFRelease(cf: *const c_void);
+}
+
+#[link(name = "IOKit", kind = "framework")]
+extern "C" {
+    fn IOPMAssertionDeclareUserActivity(
+        assertion_name: *const c_void,
+        user_type: u32,
+        assertion_id: *mut u32,
+    ) -> i32;
+    fn IOPMAssertionCreateWithName(
+        assertion_type: *const c_void,
+        level: u32,
+        name: *const c_void,
+        assertion_id: *mut u32,
+    ) -> i32;
+    fn IOPMAssertionRelease(assertion_id: u32) -> i32;
+}
+
+const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+const K_IOPM_USER_ACTIVE_LOCAL: u32 = 0;
+const K_IOPM_ASSERTION_LEVEL_ON: u32 = 255;
+
 #[link(name = "Foundation", kind = "framework")]
 extern "C" {}
 
@@ -38,6 +68,118 @@ extern "C" {
 
 pub fn is_display_asleep(display_id: u32) -> bool {
     unsafe { CGDisplayIsAsleep(display_id) != 0 }
+}
+
+/// Declares local user activity via IOKit and spawns a short `caffeinate -u -t 10`
+/// fallback so a sleeping/locked macOS display wakes reliably.
+pub fn wake_macos_display() -> Result<String, String> {
+    let mut id: u32 = 0;
+    let iokit_rc = unsafe {
+        let name_c = CString::new("PocketDesk Wake Display").expect("assertion name");
+        let cf_name = CFStringCreateWithCString(
+            std::ptr::null(),
+            name_c.as_ptr(),
+            K_CF_STRING_ENCODING_UTF8,
+        );
+        if cf_name.is_null() {
+            -1
+        } else {
+            let rc = IOPMAssertionDeclareUserActivity(cf_name, K_IOPM_USER_ACTIVE_LOCAL, &mut id);
+            CFRelease(cf_name);
+            rc
+        }
+    };
+
+    let caf_ok = std::process::Command::new("caffeinate")
+        .args(["-u", "-t", "10"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .is_ok();
+
+    info!("wake_macos_display: iokit_rc={iokit_rc} id={id} caffeinate_spawned={caf_ok}");
+    if iokit_rc == 0 || caf_ok {
+        Ok("Display wake requested — returning to primary monitor".into())
+    } else {
+        Err(format!("Failed to wake display (IOKit rc={iokit_rc})"))
+    }
+}
+
+/// Turns off only the physical display(s) without sleeping the Mac.
+pub fn sleep_macos_display() -> Result<String, String> {
+    match std::process::Command::new("pmset")
+        .args(["displaysleepnow"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(_) => Ok("Display put to sleep (Mac remains online)".into()),
+        Err(err) => Err(format!("pmset displaysleepnow failed: {err}")),
+    }
+}
+
+/// RAII guard preventing idle display sleep while explicitly toggled on during a session.
+pub struct KeepAwakeGuard {
+    assertion_id: u32,
+}
+
+impl KeepAwakeGuard {
+    pub fn acquire() -> Result<Self, String> {
+        let mut id: u32 = 0;
+        let rc = unsafe {
+            let type_c = CString::new("PreventUserIdleDisplaySleep").expect("assertion type");
+            let name_c = CString::new("PocketDesk Remote Session").expect("assertion name");
+            let cf_type = CFStringCreateWithCString(
+                std::ptr::null(),
+                type_c.as_ptr(),
+                K_CF_STRING_ENCODING_UTF8,
+            );
+            let cf_name = CFStringCreateWithCString(
+                std::ptr::null(),
+                name_c.as_ptr(),
+                K_CF_STRING_ENCODING_UTF8,
+            );
+            if cf_type.is_null() || cf_name.is_null() {
+                if !cf_type.is_null() {
+                    CFRelease(cf_type);
+                }
+                if !cf_name.is_null() {
+                    CFRelease(cf_name);
+                }
+                -1
+            } else {
+                let rc = IOPMAssertionCreateWithName(
+                    cf_type,
+                    K_IOPM_ASSERTION_LEVEL_ON,
+                    cf_name,
+                    &mut id,
+                );
+                CFRelease(cf_type);
+                CFRelease(cf_name);
+                rc
+            }
+        };
+        if rc == 0 && id != 0 {
+            info!("Acquired PreventUserIdleDisplaySleep assertion id={id}");
+            Ok(Self { assertion_id: id })
+        } else {
+            Err(format!("IOPMAssertionCreateWithName failed (rc={rc})"))
+        }
+    }
+}
+
+impl Drop for KeepAwakeGuard {
+    fn drop(&mut self) {
+        if self.assertion_id != 0 {
+            unsafe {
+                let _ = IOPMAssertionRelease(self.assertion_id);
+            }
+            info!("Released PreventUserIdleDisplaySleep assertion id={}", self.assertion_id);
+            self.assertion_id = 0;
+        }
+    }
 }
 
 pub fn resolve_virtual_dims(width: u32, height: u32) -> (u32, u32) {

@@ -51,6 +51,8 @@ IconData dockIconData(String name) {
     'screenshot' => Icons.screenshot_monitor,
     'security' => Icons.security,
     'lock' => Icons.lock_outline,
+    'wake_display' => Icons.wb_sunny_rounded,
+    'sleep_display' => Icons.dark_mode_outlined,
     'close' => Icons.close,
     'align_horizontal_left' => Icons.align_horizontal_left,
     'align_horizontal_right' => Icons.align_horizontal_right,

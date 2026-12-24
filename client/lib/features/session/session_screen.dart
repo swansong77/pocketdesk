@@ -73,6 +73,7 @@ class _SessionScreenState extends State<SessionScreen>
   bool _showFloatingOverlay = false;
   bool _showStatsOverlay = false;
   bool _audioMuted = false;
+  bool _keepHostAwake = false;
   bool _appliedInitialPrefs = false;
   bool _dictating = false;
   List<MonitorInfo> _monitors = const [];
@@ -194,6 +195,18 @@ class _SessionScreenState extends State<SessionScreen>
       final msg = ack['message'] as String? ?? 'Power command updated';
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     });
+    _session.hostSpecialAckStream.listen((ack) {
+      if (!mounted) return;
+      final msg = ack['message'] as String? ?? 'Command sent';
+      final cmd = ack['command'] as String?;
+      final ok = ack['ok'] == true;
+      if (cmd == 'set_keep_awake' && !ok) {
+        setState(() => _keepHostAwake = false);
+      } else if (cmd == 'sleep_display' && ok) {
+        setState(() => _keepHostAwake = false);
+      }
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    });
 
     _session.connect(
       endpointHost: widget.endpointHost,
@@ -238,6 +251,11 @@ class _SessionScreenState extends State<SessionScreen>
   bool get _isMacHost =>
       _monitors.any((m) => m.id.startsWith('cg-')) ||
       (_activeMonitorId?.startsWith('cg-') ?? false);
+
+  bool get _isOnVirtualDisplay {
+    final active = _monitors.where((m) => m.id == _activeMonitorId).firstOrNull;
+    return active != null && active.name.contains('Virtual Display');
+  }
 
   void _sendTapKey(String domCode) {
     _keyboardCtrl.tapKey(domCode, emit: _session.sendInput);
@@ -295,6 +313,12 @@ class _SessionScreenState extends State<SessionScreen>
         break;
       case 'sleep_host':
         _confirmPowerAction(PowerAction.sleep);
+        break;
+      case 'wake_display':
+        _session.wakeDisplay();
+        break;
+      case 'sleep_display':
+        _session.sleepDisplay();
         break;
       case 'split_screen':
         _openSplitScreen();
@@ -674,6 +698,91 @@ class _SessionScreenState extends State<SessionScreen>
                   onChanged: (v) {
                     refreshBoth(() => PocketDeskHaptics.enabled = v);
                   },
+                ),
+                const Divider(height: 20),
+                const Text(
+                  'HOST SPECIAL COMMANDS',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.0,
+                    color: Colors.white54,
+                  ),
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.wb_sunny_rounded,
+                      color: PocketDeskTheme.accent),
+                  title: const Text('Wake Physical Display'),
+                  subtitle: const Text(
+                    'Wakes sleeping/locked monitor and returns from Virtual Display',
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _session.wakeDisplay();
+                  },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.dark_mode_outlined),
+                  title: const Text('Sleep Physical Display (Dark Screen)'),
+                  subtitle: const Text(
+                    'Turns off only the monitor while keeping the host online',
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _session.sleepDisplay();
+                  },
+                ),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: const Icon(Icons.visibility_outlined,
+                      color: Colors.white70),
+                  title: const Text('Keep Display Awake'),
+                  subtitle: const Text(
+                    'Prevents idle display sleep while connected',
+                  ),
+                  value: _keepHostAwake,
+                  onChanged: (v) {
+                    refreshBoth(() => _keepHostAwake = v);
+                    _session.setKeepAwake(v);
+                  },
+                ),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    ActionChip(
+                      label: const Text('Send Space'),
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _sendTapKey('Space');
+                      },
+                    ),
+                    ActionChip(
+                      label: const Text('Send Esc'),
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _sendTapKey('Escape');
+                      },
+                    ),
+                    ActionChip(
+                      label: const Text('Send Enter'),
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _sendTapKey('Enter');
+                      },
+                    ),
+                    ActionChip(
+                      label: Text(_isMacHost ? 'Lock (⌘⌃Q)' : 'Ctrl+Alt+Del'),
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _sendShortcut(_isMacHost
+                            ? const ['ControlLeft', 'MetaLeft', 'KeyQ']
+                            : const ['ControlLeft', 'AltLeft', 'Delete']);
+                      },
+                    ),
+                  ],
                 ),
                 const Divider(height: 20),
                 const Text(
@@ -1293,6 +1402,27 @@ class _SessionScreenState extends State<SessionScreen>
                           ],
                           const SizedBox(width: 4),
                           Tooltip(
+                            message: 'Wake Physical Display',
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () {
+                                PocketDeskHaptics.click();
+                                _session.wakeDisplay();
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.all(3),
+                                child: Icon(
+                                  Icons.wb_sunny_rounded,
+                                  size: 16,
+                                  color: _isOnVirtualDisplay
+                                      ? PocketDeskTheme.warning
+                                      : Colors.white70,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Tooltip(
                             message: 'Refresh Screen / Reconnect',
                             child: InkWell(
                               borderRadius: BorderRadius.circular(12),
@@ -1365,6 +1495,48 @@ class _SessionScreenState extends State<SessionScreen>
                       ),
                     ),
                   ),
+
+                  if (_isOnVirtualDisplay)
+                    Positioned(
+                      top: dockOnTop ? 114 : 48,
+                      left: 0,
+                      right: 0,
+                      child: Center(
+                        child: _TranslucentSurface(
+                          radius: 20,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 6),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.dark_mode_rounded,
+                                  size: 15, color: PocketDeskTheme.warning),
+                              const SizedBox(width: 8),
+                              const Text(
+                                'Virtual Display (physical screen asleep)',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                              const SizedBox(width: 10),
+                              FilledButton.tonalIcon(
+                                style: FilledButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 4),
+                                ),
+                                onPressed: () {
+                                  PocketDeskHaptics.click();
+                                  _session.wakeDisplay();
+                                },
+                                icon: const Icon(Icons.wb_sunny_rounded,
+                                    size: 14),
+                                label: const Text('Wake Screen',
+                                    style: TextStyle(fontSize: 12)),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
 
                   if (_dropHovering)
                     Positioned.fill(

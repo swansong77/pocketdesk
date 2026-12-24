@@ -190,6 +190,16 @@ pub enum ControlMessage {
         monitor_id: String,
     },
     RequestKeyframe,
+    WakeDisplay,
+    SleepDisplay,
+    SetKeepAwake {
+        enabled: bool,
+    },
+    HostSpecialAck {
+        command: String,
+        ok: bool,
+        message: String,
+    },
     SetStreamQuality {
         target_fps: u32,
         max_bitrate_kbps: u32,
@@ -269,5 +279,17 @@ mod tests {
         assert_eq!(json, r#"{"type":"request_keyframe"}"#);
         let decoded: ControlMessage = serde_json::from_str(&json).unwrap();
         assert!(matches!(decoded, ControlMessage::RequestKeyframe));
+    }
+
+    #[test]
+    fn special_display_commands_serialize_with_expected_tags() {
+        let wake = serde_json::to_string(&ControlMessage::WakeDisplay).unwrap();
+        assert_eq!(wake, r#"{"type":"wake_display"}"#);
+        let sleep = serde_json::to_string(&ControlMessage::SleepDisplay).unwrap();
+        assert_eq!(sleep, r#"{"type":"sleep_display"}"#);
+        let keep = serde_json::to_string(&ControlMessage::SetKeepAwake { enabled: true }).unwrap();
+        assert_eq!(keep, r#"{"type":"set_keep_awake","enabled":true}"#);
+        let decoded: ControlMessage = serde_json::from_str(&keep).unwrap();
+        assert_eq!(decoded, ControlMessage::SetKeepAwake { enabled: true });
     }
 }

@@ -50,6 +50,18 @@ pub trait ScreenCapturer: Send {
     fn is_active_display_asleep(&self) -> bool {
         false
     }
+    /// Wakes the host's physical display and returns capture to the primary screen.
+    fn wake_display(&mut self) -> Result<String, String> {
+        Ok("Display wake requested".into())
+    }
+    /// Turns off only the physical display(s) without sleeping the host PC.
+    fn sleep_display(&mut self) -> Result<String, String> {
+        Err("Sleep display is not supported on this host OS".into())
+    }
+    /// Enables or disables preventing idle display sleep for the active session.
+    fn set_keep_awake(&mut self, _enabled: bool) -> Result<String, String> {
+        Err("Keep-awake toggle is not supported on this host OS".into())
+    }
 }
 
 /// Deterministic animated BGRA generator for headless pipelines, CI, and non-Windows M1 host tests.

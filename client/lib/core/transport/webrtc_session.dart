@@ -45,6 +45,8 @@ class PocketDeskSession {
       StreamController<Map<String, dynamic>>.broadcast();
   final StreamController<Map<String, dynamic>> _powerAckCtrl =
       StreamController<Map<String, dynamic>>.broadcast();
+  final StreamController<Map<String, dynamic>> _hostSpecialAckCtrl =
+      StreamController<Map<String, dynamic>>.broadcast();
   final StreamController<List<Map<String, dynamic>>> _appsCtrl =
       StreamController<List<Map<String, dynamic>>>.broadcast();
   final StreamController<Map<String, dynamic>> _focusedAppCtrl =
@@ -60,6 +62,8 @@ class PocketDeskSession {
   Stream<String> get clipboardStream => _clipboardCtrl.stream;
   Stream<Map<String, dynamic>> get fileAckStream => _fileAckCtrl.stream;
   Stream<Map<String, dynamic>> get powerAckStream => _powerAckCtrl.stream;
+  Stream<Map<String, dynamic>> get hostSpecialAckStream =>
+      _hostSpecialAckCtrl.stream;
   Stream<List<Map<String, dynamic>>> get appsListStream => _appsCtrl.stream;
   Stream<Map<String, dynamic>> get focusedAppStream => _focusedAppCtrl.stream;
   Stream<List<Map<String, dynamic>>> get appCommandsStream =>
@@ -312,6 +316,9 @@ class PocketDeskSession {
       case 'power_ack':
         _powerAckCtrl.add(data);
         break;
+      case 'host_special_ack':
+        _hostSpecialAckCtrl.add(data);
+        break;
       case 'apps_list':
         final list = (data['apps'] as List? ?? const [])
             .map((e) => Map<String, dynamic>.from(e as Map))
@@ -335,6 +342,18 @@ class PocketDeskSession {
 
   void requestKeyframe() {
     sendControl({'type': 'request_keyframe'});
+  }
+
+  void wakeDisplay() {
+    sendControl({'type': 'wake_display'});
+  }
+
+  void sleepDisplay() {
+    sendControl({'type': 'sleep_display'});
+  }
+
+  void setKeepAwake(bool enabled) {
+    sendControl({'type': 'set_keep_awake', 'enabled': enabled});
   }
 
   Future<int?> _readInboundVideoProgress() async {
@@ -535,6 +554,7 @@ class PocketDeskSession {
     await _clipboardCtrl.close();
     await _fileAckCtrl.close();
     await _powerAckCtrl.close();
+    await _hostSpecialAckCtrl.close();
     await _appsCtrl.close();
     await _focusedAppCtrl.close();
     await _appCommandsCtrl.close();
