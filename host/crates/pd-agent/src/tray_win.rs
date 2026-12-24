@@ -204,7 +204,7 @@ pub fn run_windows_tray(cb: TrayCallbacks) -> Result<()> {
         let hwnd = CreateWindowExW(
             Default::default(),
             tray_class,
-            w!("PocketDesk Agent"),
+            w!("PocketDesk Host"),
             WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -219,7 +219,7 @@ pub fn run_windows_tray(cb: TrayCallbacks) -> Result<()> {
         let qr_hwnd = CreateWindowExW(
             Default::default(),
             qr_class,
-            w!("PocketDesk Pairing QR"),
+            w!("PocketDesk Host — Pairing QR"),
             WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -287,7 +287,7 @@ pub fn run_windows_tray(cb: TrayCallbacks) -> Result<()> {
         };
         copy_wide_fixed(
             &mut nid.szTip,
-            &format!("PocketDesk v{} ({})", env!("CARGO_PKG_VERSION"), cb.host_name),
+            &format!("PocketDesk Host v{} ({})", env!("CARGO_PKG_VERSION"), cb.host_name),
         );
         copy_wide_fixed(&mut nid.szInfoTitle, "PocketDesk Host Ready");
         copy_wide_fixed(
@@ -334,7 +334,7 @@ unsafe extern "system" fn tray_wnd_proc(
                     if let Some(lock) = WIN_STATE.get() {
                         let st = lock.lock().expect("win tray lock");
                         let hdr = to_wide_null(&format!(
-                            "PocketDesk Host v{} · {} (: {})",
+                            "PocketDesk Host v{} · {} (:{})",
                             env!("CARGO_PKG_VERSION"),
                             st.host_name,
                             st.port
@@ -370,7 +370,7 @@ unsafe extern "system" fn tray_wnd_proc(
                         w!("Start Automatically on Restart"),
                     );
                     let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
-                    let _ = AppendMenuW(hmenu, MF_STRING, IDM_EXIT, w!("Exit PocketDesk"));
+                    let _ = AppendMenuW(hmenu, MF_STRING, IDM_EXIT, w!("Exit PocketDesk Host"));
 
                     let _ = SetForegroundWindow(hwnd);
                     let _ = TrackPopupMenu(
@@ -403,7 +403,7 @@ unsafe extern "system" fn tray_wnd_proc(
                     MessageBoxW(
                         hwnd,
                         PCWSTR(wide.as_ptr()),
-                        w!("PocketDesk Setup Check"),
+                        w!("PocketDesk Host Setup Check"),
                         MB_OK | MB_ICONINFORMATION,
                     );
                 }
@@ -417,7 +417,7 @@ unsafe extern "system" fn tray_wnd_proc(
                         MessageBoxW(
                             hwnd,
                             PCWSTR(wide.as_ptr()),
-                            w!("PocketDesk Auto-Start"),
+                            w!("PocketDesk Host Auto-Start"),
                             MB_OK | MB_ICONINFORMATION,
                         );
                     }

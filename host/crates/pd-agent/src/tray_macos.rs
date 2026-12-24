@@ -347,7 +347,7 @@ unsafe fn build_qr_window(state_arc: &Arc<Mutex<MacTrayState>>) {
     let win_alloc = msg0(cls("NSWindow"), sel("alloc"));
     let win = msg_id_window(win_alloc, sel("initWithContentRect:styleMask:backing:defer:"), frame, 7, 2, 0);
     msg_void_bool(win, sel("setReleasedWhenClosed:"), 0);
-    msg_void_id(win, sel("setTitle:"), ns_str("PocketDesk Pairing QR"));
+    msg_void_id(win, sel("setTitle:"), ns_str("PocketDesk Host — Pairing QR"));
     let _ = msg0(win, sel("center"));
 
     let content = msg0(win, sel("contentView"));
@@ -356,7 +356,7 @@ unsafe fn build_qr_window(state_arc: &Arc<Mutex<MacTrayState>>) {
     let title_lbl = msg1(
         cls("NSTextField"),
         sel("labelWithString:"),
-        ns_str("Scan QR with PocketDesk Client"),
+        ns_str("Scan QR with PocketDesk"),
     );
     msg_void_rect(
         title_lbl,
@@ -693,9 +693,25 @@ unsafe fn register_objc_classes() {
 }
 
 unsafe fn add_menu_item(menu: Id, title: &str, action: Option<&str>, target: Id) -> Id {
+    add_menu_item_with_key(menu, title, action, target, "")
+}
+
+unsafe fn add_menu_item_with_key(
+    menu: Id,
+    title: &str,
+    action: Option<&str>,
+    target: Id,
+    key_equivalent: &str,
+) -> Id {
     let alloc = msg0(cls("NSMenuItem"), sel("alloc"));
     let action_sel = action.map(sel).unwrap_or(std::ptr::null_mut());
-    let item = msg3_title_sel(alloc, sel("initWithTitle:action:keyEquivalent:"), ns_str(title), action_sel, ns_str(""));
+    let item = msg3_title_sel(
+        alloc,
+        sel("initWithTitle:action:keyEquivalent:"),
+        ns_str(title),
+        action_sel,
+        ns_str(key_equivalent),
+    );
     if action.is_some() && !target.is_null() {
         msg_void_id(item, sel("setTarget:"), target);
     } else {
@@ -752,7 +768,7 @@ pub fn run_macos_tray(cb: MacTrayCallbacks) -> Result<()> {
         add_menu_item(
             menu,
             &format!(
-                "PocketDesk Host v{} · {} (: {})",
+                "PocketDesk Host v{} · {} (:{})",
                 env!("CARGO_PKG_VERSION"),
                 cb.host_name,
                 cb.port
@@ -798,9 +814,19 @@ pub fn run_macos_tray(cb: MacTrayCallbacks) -> Result<()> {
         // App Menu Bar (Quit shortcut Cmd+Q & Show QR Cmd+R)
         let app_menubar = msg0(msg0(cls("NSMenu"), sel("alloc")), sel("init"));
         let app_menu_item = msg0(msg0(cls("NSMenuItem"), sel("alloc")), sel("init"));
+        msg_void_id(app_menu_item, sel("setTitle:"), ns_str("PocketDesk Host"));
         let app_submenu = msg0(msg0(cls("NSMenu"), sel("alloc")), sel("init"));
-        add_menu_item(app_submenu, "Show Pairing QR Code…", Some("onShowQr:"), target);
-        add_menu_item(app_submenu, "Quit PocketDesk Host", Some("onQuit:"), target);
+        msg_void_id(app_submenu, sel("setTitle:"), ns_str("PocketDesk Host"));
+        add_menu_item(
+            app_submenu,
+            &format!("PocketDesk Host v{}", env!("CARGO_PKG_VERSION")),
+            None,
+            std::ptr::null_mut(),
+        );
+        msg_void_id(app_submenu, sel("addItem:"), msg0(cls("NSMenuItem"), sel("separatorItem")));
+        add_menu_item_with_key(app_submenu, "Show Pairing QR Code…", Some("onShowQr:"), target, "r");
+        msg_void_id(app_submenu, sel("addItem:"), msg0(cls("NSMenuItem"), sel("separatorItem")));
+        add_menu_item_with_key(app_submenu, "Quit PocketDesk Host", Some("onQuit:"), target, "q");
         msg_void_id(app_menu_item, sel("setSubmenu:"), app_submenu);
         msg_void_id(app_menubar, sel("addItem:"), app_menu_item);
         msg_void_id(app, sel("setMainMenu:"), app_menubar);
