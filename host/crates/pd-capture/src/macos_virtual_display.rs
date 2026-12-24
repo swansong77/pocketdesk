@@ -1,6 +1,7 @@
 #![cfg(target_os = "macos")]
 
 use std::ffi::{c_char, c_void, CString};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use tracing::{info, warn};
 
@@ -17,6 +18,22 @@ struct CGSize {
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
     fn CGDisplayIsAsleep(display: u32) -> u32;
+    fn CGEventCreate(source: *const c_void) -> *const c_void;
+    fn CGEventGetLocation(event: *const c_void) -> CGPoint;
+    fn CGEventCreateMouseEvent(
+        source: *const c_void,
+        mouse_type: u32,
+        mouse_cursor_position: CGPoint,
+        mouse_button: u32,
+    ) -> *const c_void;
+    fn CGEventPost(tap: u32, event: *const c_void);
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+struct CGPoint {
+    x: f64,
+    y: f64,
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -48,6 +65,10 @@ extern "C" {
 const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
 const K_IOPM_USER_ACTIVE_LOCAL: u32 = 0;
 const K_IOPM_ASSERTION_LEVEL_ON: u32 = 255;
+const K_CG_EVENT_MOUSE_MOVED: u32 = 5;
+const K_CG_HID_EVENT_TAP: u32 = 0;
+
+static LAST_WAKE_ASSERTION_ID: AtomicU32 = AtomicU32::new(0);
 
 #[link(name = "Foundation", kind = "framework")]
 extern "C" {}
@@ -70,9 +91,17 @@ pub fn is_display_asleep(display_id: u32) -> bool {
     unsafe { CGDisplayIsAsleep(display_id) != 0 }
 }
 
-/// Declares local user activity via IOKit and spawns a short `caffeinate -u -t 10`
-/// fallback so a sleeping/locked macOS display wakes reliably.
+/// Declares local user activity via IOKit (releasing any prior assertion first so
+/// repeated wakes stay effective), posts a harmless HID mouse-move nudge, and spawns
+/// a short `caffeinate -u -t 10` fallback so a sleeping/locked macOS display wakes reliably.
 pub fn wake_macos_display() -> Result<String, String> {
+    let prev_id = LAST_WAKE_ASSERTION_ID.swap(0, Ordering::SeqCst);
+    if prev_id != 0 {
+        unsafe {
+            let _ = IOPMAssertionRelease(prev_id);
+        }
+    }
+
     let mut id: u32 = 0;
     let iokit_rc = unsafe {
         let name_c = CString::new("PocketDesk Wake Display").expect("assertion name");
@@ -89,6 +118,29 @@ pub fn wake_macos_display() -> Result<String, String> {
             rc
         }
     };
+    if iokit_rc == 0 && id != 0 {
+        LAST_WAKE_ASSERTION_ID.store(id, Ordering::SeqCst);
+    }
+
+    // Post a zero-delta HID mouse-move nudge so macOS wakes the display even when
+    // repeated IOPMAssertionDeclareUserActivity calls are coalesced/throttled.
+    let hid_nudged = unsafe {
+        let cur = CGEventCreate(std::ptr::null());
+        if cur.is_null() {
+            false
+        } else {
+            let pt = CGEventGetLocation(cur);
+            CFRelease(cur);
+            let mv = CGEventCreateMouseEvent(std::ptr::null(), K_CG_EVENT_MOUSE_MOVED, pt, 0);
+            if mv.is_null() {
+                false
+            } else {
+                CGEventPost(K_CG_HID_EVENT_TAP, mv);
+                CFRelease(mv);
+                true
+            }
+        }
+    };
 
     let caf_ok = std::process::Command::new("caffeinate")
         .args(["-u", "-t", "10"])
@@ -98,8 +150,10 @@ pub fn wake_macos_display() -> Result<String, String> {
         .spawn()
         .is_ok();
 
-    info!("wake_macos_display: iokit_rc={iokit_rc} id={id} caffeinate_spawned={caf_ok}");
-    if iokit_rc == 0 || caf_ok {
+    info!(
+        "wake_macos_display: prev_id={prev_id} iokit_rc={iokit_rc} id={id} hid_nudged={hid_nudged} caffeinate_spawned={caf_ok}"
+    );
+    if iokit_rc == 0 || caf_ok || hid_nudged {
         Ok("Display wake requested — returning to primary monitor".into())
     } else {
         Err(format!("Failed to wake display (IOKit rc={iokit_rc})"))

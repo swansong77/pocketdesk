@@ -106,6 +106,7 @@ pub struct MacOsCapturer {
     virtual_display: Option<VirtualDisplayGuard>,
     keep_awake: Option<KeepAwakeGuard>,
     last_vd_attempt: Option<Instant>,
+    last_physical_probe: Option<Instant>,
     wake_suppress_until: Option<Instant>,
 }
 
@@ -118,6 +119,35 @@ impl MacOsCapturer {
         }
         let displays = enumerate_macos_displays();
         if displays.is_empty() {
+            // External HDMI/DP display may be completely asleep or disconnected at session start.
+            // Boot straight into a virtual display instead of falling back to SyntheticCapturer.
+            if let Some(vd) = VirtualDisplayGuard::create(1920, 1080, 60.0) {
+                let vdid = vd.display_id();
+                let info = MonitorInfo {
+                    id: format!("cg-{vdid}"),
+                    name: "PocketDesk Virtual Display (Dark Screen)".into(),
+                    width: vd.width(),
+                    height: vd.height(),
+                    refresh_hz: 60,
+                    is_primary: false,
+                };
+                info!(
+                    "No active physical displays at startup; capturing dark-screen virtual display cg-{vdid}"
+                );
+                return Ok(Self {
+                    displays: vec![(vdid, info)],
+                    active_id: format!("cg-{vdid}"),
+                    active_did: vdid,
+                    physical_did: 0,
+                    physical_dims: (1920, 1080),
+                    null_frames: 0,
+                    virtual_display: Some(vd),
+                    keep_awake: None,
+                    last_vd_attempt: Some(Instant::now()),
+                    last_physical_probe: Some(Instant::now()),
+                    wake_suppress_until: None,
+                });
+            }
             return Err(CaptureError::NoMonitors);
         }
         let primary = displays
@@ -134,12 +164,29 @@ impl MacOsCapturer {
             virtual_display: None,
             keep_awake: None,
             last_vd_attempt: None,
+            last_physical_probe: None,
             wake_suppress_until: None,
         })
     }
 
+    fn is_physical_asleep(&self) -> bool {
+        self.physical_did == 0 || is_display_asleep(self.physical_did)
+    }
+
     fn refresh_displays_after_wake(&mut self) {
         let mut fresh = enumerate_macos_displays();
+        let vd_id = self.virtual_display.as_ref().map(|vd| vd.display_id());
+        if let Some((real_did, real_info)) = fresh
+            .iter()
+            .find(|(did, _)| Some(*did) != vd_id && !is_display_asleep(*did))
+            .or_else(|| fresh.iter().find(|(did, _)| Some(*did) != vd_id))
+        {
+            if self.physical_did == 0 || !fresh.iter().any(|(did, _)| *did == self.physical_did) {
+                self.physical_did = *real_did;
+                self.physical_dims = (real_info.width, real_info.height);
+            }
+        }
+
         if let Some(vd) = &self.virtual_display {
             let vdid = vd.display_id();
             if let Some((_, info)) = fresh.iter_mut().find(|(did, _)| *did == vdid) {
@@ -171,6 +218,35 @@ impl MacOsCapturer {
 
     fn ensure_virtual_display_if_asleep(&mut self) {
         if self.virtual_display.is_some() {
+            if self.physical_did == 0 {
+                // Re-probe periodically in case a physical display woke up / reconnected.
+                if self
+                    .last_physical_probe
+                    .is_some_and(|t| t.elapsed() < Duration::from_secs(1))
+                {
+                    return;
+                }
+                self.last_physical_probe = Some(Instant::now());
+                let vd_id = self.virtual_display.as_ref().map(|vd| vd.display_id());
+                let fresh = enumerate_macos_displays();
+                if let Some((real_did, real_info)) = fresh
+                    .iter()
+                    .find(|(did, _)| Some(*did) != vd_id && !is_display_asleep(*did))
+                {
+                    info!(
+                        "Physical display {} appeared awake; tearing down dark-screen virtual display",
+                        real_did
+                    );
+                    self.physical_did = *real_did;
+                    self.physical_dims = (real_info.width, real_info.height);
+                    self.virtual_display = None;
+                    self.active_did = *real_did;
+                    self.active_id = format!("cg-{real_did}");
+                    self.null_frames = 0;
+                    self.refresh_displays_after_wake();
+                }
+                return;
+            }
             if !is_display_asleep(self.physical_did) {
                 info!(
                     "Physical display {} woke up; tearing down dark-screen virtual display",
@@ -185,7 +261,7 @@ impl MacOsCapturer {
             return;
         }
 
-        if !is_display_asleep(self.physical_did) {
+        if !self.is_physical_asleep() {
             return;
         }
 
@@ -261,25 +337,53 @@ impl ScreenCapturer for MacOsCapturer {
 
     fn release_virtual_display(&mut self) {
         self.keep_awake = None;
-        if self.virtual_display.take().is_some() {
+        if self.virtual_display.take().is_some() && self.physical_did != 0 {
             self.active_did = self.physical_did;
             self.active_id = format!("cg-{}", self.physical_did);
         }
     }
 
     fn is_active_display_asleep(&self) -> bool {
-        self.virtual_display.is_none() && is_display_asleep(self.physical_did)
+        self.virtual_display.is_none() && self.is_physical_asleep()
     }
 
     fn wake_display(&mut self) -> Result<String, String> {
         let res = wake_macos_display();
-        self.virtual_display = None;
-        self.active_did = self.physical_did;
-        self.active_id = format!("cg-{}", self.physical_did);
-        self.wake_suppress_until = Some(Instant::now() + Duration::from_secs(15));
-        self.null_frames = 0;
-        self.refresh_displays_after_wake();
-        res
+        let vd_id = self.virtual_display.as_ref().map(|vd| vd.display_id());
+        let awake_real = enumerate_macos_displays()
+            .into_iter()
+            .find(|(did, _)| Some(*did) != vd_id && !is_display_asleep(*did));
+
+        if let Some((real_did, real_info)) = awake_real {
+            self.physical_did = real_did;
+            self.physical_dims = (real_info.width, real_info.height);
+            self.virtual_display = None;
+            self.active_did = real_did;
+            self.active_id = format!("cg-{real_did}");
+            self.wake_suppress_until = Some(Instant::now() + Duration::from_secs(15));
+            self.null_frames = 0;
+            self.refresh_displays_after_wake();
+            return res;
+        }
+
+        // Physical display hasn't come up yet (e.g., HDMI handshake after deep sleep).
+        // If we already know a physical display ID, drop VD and give it a wake window;
+        // if no physical display exists yet, keep VD alive so the stream never goes blank.
+        self.last_physical_probe = None;
+        if self.physical_did != 0 {
+            self.virtual_display = None;
+            self.active_did = self.physical_did;
+            self.active_id = format!("cg-{}", self.physical_did);
+            self.wake_suppress_until = Some(Instant::now() + Duration::from_secs(10));
+            self.null_frames = 0;
+            self.refresh_displays_after_wake();
+            res.map(|_| "Display wake requested — waiting for monitor signal".into())
+        } else {
+            self.refresh_displays_after_wake();
+            res.map(|_| {
+                "Display wake requested — staying on virtual display until monitor wakes".into()
+            })
+        }
     }
 
     fn sleep_display(&mut self) -> Result<String, String> {

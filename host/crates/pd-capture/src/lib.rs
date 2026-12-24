@@ -165,6 +165,30 @@ impl ScreenCapturer for SyntheticCapturer {
             timestamp_us,
         }))
     }
+
+    fn wake_display(&mut self) -> Result<String, String> {
+        #[cfg(target_os = "macos")]
+        {
+            let res = macos_virtual_display::wake_macos_display();
+            let perm_note = if !macos_cg::has_screen_recording_permission() {
+                " (grant Screen Recording permission to replace synthetic view)"
+            } else {
+                " (waiting for physical display to appear)"
+            };
+            return res.map(|msg| format!("{msg}{perm_note}"));
+        }
+        #[cfg(not(target_os = "macos"))]
+        Ok("Display wake requested".into())
+    }
+
+    fn sleep_display(&mut self) -> Result<String, String> {
+        #[cfg(target_os = "macos")]
+        {
+            return macos_virtual_display::sleep_macos_display();
+        }
+        #[cfg(not(target_os = "macos"))]
+        Err("Sleep display is not supported on this host OS".into())
+    }
 }
 
 pub fn try_create_real_capturer() -> Option<Box<dyn ScreenCapturer>> {
