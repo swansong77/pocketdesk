@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../app/theme.dart';
 import '../../app/widgets.dart';
 import '../../core/config/app_settings.dart';
+import '../../core/config/app_version.dart';
 import '../../core/protocol/identity_store.dart';
 import '../../core/protocol/models.dart';
 
@@ -127,7 +128,10 @@ class _AppSettingsSheetState extends State<AppSettingsSheet> {
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
                   ),
                 ),
-                StatusPill(label: 'v0.1.22', color: PocketDeskTheme.accent),
+                StatusPill(
+                  label: kPocketDeskClientVersionLabel,
+                  color: PocketDeskTheme.accent,
+                ),
               ],
             ),
             const SizedBox(height: 18),

@@ -285,7 +285,10 @@ pub fn run_windows_tray(cb: TrayCallbacks) -> Result<()> {
             hIcon: hicon,
             ..Default::default()
         };
-        copy_wide_fixed(&mut nid.szTip, &format!("PocketDesk ({})", cb.host_name));
+        copy_wide_fixed(
+            &mut nid.szTip,
+            &format!("PocketDesk v{} ({})", env!("CARGO_PKG_VERSION"), cb.host_name),
+        );
         copy_wide_fixed(&mut nid.szInfoTitle, "PocketDesk Host Ready");
         copy_wide_fixed(
             &mut nid.szInfo,
@@ -330,7 +333,12 @@ unsafe extern "system" fn tray_wnd_proc(
                 if let Ok(hmenu) = CreatePopupMenu() {
                     if let Some(lock) = WIN_STATE.get() {
                         let st = lock.lock().expect("win tray lock");
-                        let hdr = to_wide_null(&format!("PocketDesk Host · {} (: {})", st.host_name, st.port));
+                        let hdr = to_wide_null(&format!(
+                            "PocketDesk Host v{} · {} (: {})",
+                            env!("CARGO_PKG_VERSION"),
+                            st.host_name,
+                            st.port
+                        ));
                         let lan = to_wide_null(&format!("LAN: {}", st.lan_summary));
                         let ts = to_wide_null(&format!("Tailscale: {}", st.tailscale_summary));
                         let _ = AppendMenuW(hmenu, MF_STRING | MF_GRAYED, 0, PCWSTR(hdr.as_ptr()));
@@ -517,10 +525,11 @@ unsafe extern "system" fn qr_wnd_proc(
                 let _ = SetBkMode(hdc, TRANSPARENT);
                 let _ = SetTextColor(hdc, COLORREF(0x00FAF8F0));
                 let info = format!(
-                    "Pair Code (No Camera): {}\r\nHost: {} (:{}) · LAN: {}\r\nTailscale: {}",
+                    "Pair Code (No Camera): {}\r\nHost: {} (:{}) · v{} · LAN: {}\r\nTailscale: {}",
                     format_code_dash(&st.current_pair_code),
                     st.host_name,
                     st.port,
+                    env!("CARGO_PKG_VERSION"),
                     st.lan_summary,
                     st.tailscale_summary
                 );

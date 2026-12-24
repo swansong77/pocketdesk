@@ -241,11 +241,13 @@ fn format_qr_info_text(host_name: &str, port: u16, lan: &str, ts: &str, pair_cod
     let dashed = format_code_dash(pair_code);
     if screen_ok && ax_ok {
         format!(
-            "Pair Code (No Camera): {dashed}\nHost: {host_name} (:{port})\nLAN: {lan} · Tailscale: {ts}"
+            "Pair Code (No Camera): {dashed}\nHost: {host_name} (:{port}) · v{}\nLAN: {lan} · Tailscale: {ts}",
+            env!("CARGO_PKG_VERSION")
         )
     } else {
         format!(
-            "Pair Code (No Camera): {dashed} · ⚠ Grant Permissions\nHost: {host_name} (:{port}) · LAN: {lan}\nEnable Screen Recording & Control, then Restart Host"
+            "Pair Code (No Camera): {dashed} · ⚠ Grant Permissions\nHost: {host_name} (:{port}) · v{} · LAN: {lan}\nEnable Screen Recording & Control, then Restart Host",
+            env!("CARGO_PKG_VERSION")
         )
     }
 }
@@ -287,13 +289,20 @@ unsafe fn refresh_permissions_ui() {
         if !button.is_null() {
             if screen_ok && ax_ok {
                 msg_void_id(button, sel("setTitle:"), ns_str(""));
-                msg_void_id(button, sel("setToolTip:"), ns_str("PocketDesk Host · Ready"));
+                msg_void_id(
+                    button,
+                    sel("setToolTip:"),
+                    ns_str(&format!("PocketDesk Host v{} · Ready", env!("CARGO_PKG_VERSION"))),
+                );
             } else {
                 msg_void_id(button, sel("setTitle:"), ns_str(" !"));
                 msg_void_id(
                     button,
                     sel("setToolTip:"),
-                    ns_str("PocketDesk Host — Screen Recording or Accessibility Permission Needed"),
+                    ns_str(&format!(
+                        "PocketDesk Host v{} — Screen Recording or Accessibility Permission Needed",
+                        env!("CARGO_PKG_VERSION")
+                    )),
                 );
             }
         }
@@ -728,7 +737,11 @@ pub fn run_macos_tray(cb: MacTrayCallbacks) -> Result<()> {
             let tmpl_rgba = ui_assets::generate_template_menubar_icon_rgba(36);
             let tmpl_img = ns_image_from_rgba(36, 36, &tmpl_rgba, 18.0, 18.0, true);
             msg_void_id(button, sel("setImage:"), tmpl_img);
-            msg_void_id(button, sel("setToolTip:"), ns_str("PocketDesk Host"));
+            msg_void_id(
+                button,
+                sel("setToolTip:"),
+                ns_str(&format!("PocketDesk Host v{}", env!("CARGO_PKG_VERSION"))),
+            );
         }
 
         // Main status bar menu
@@ -736,7 +749,17 @@ pub fn run_macos_tray(cb: MacTrayCallbacks) -> Result<()> {
         msg_void_bool(menu, sel("setAutoenablesItems:"), 0);
         msg_void_id(menu, sel("setDelegate:"), delegate);
 
-        add_menu_item(menu, &format!("PocketDesk Host · {} (: {})", cb.host_name, cb.port), None, std::ptr::null_mut());
+        add_menu_item(
+            menu,
+            &format!(
+                "PocketDesk Host v{} · {} (: {})",
+                env!("CARGO_PKG_VERSION"),
+                cb.host_name,
+                cb.port
+            ),
+            None,
+            std::ptr::null_mut(),
+        );
         add_menu_item(menu, &format!("LAN: {}", cb.lan_summary), None, std::ptr::null_mut());
         add_menu_item(menu, &format!("Tailscale: {}", cb.tailscale_summary), None, std::ptr::null_mut());
         let perm_item = add_menu_item(menu, &format_permissions_label(), None, std::ptr::null_mut());

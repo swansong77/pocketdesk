@@ -12,6 +12,7 @@ import 'package:speech_to_text/speech_to_text.dart';
 import '../../app/theme.dart';
 import '../../app/widgets.dart';
 import '../../core/config/app_settings.dart';
+import '../../core/config/app_version.dart';
 import '../../core/config/dock_config.dart';
 import '../../core/config/letterbox_solver.dart';
 import '../../core/input/haptics.dart';
@@ -79,6 +80,7 @@ class _SessionScreenState extends State<SessionScreen>
   List<MonitorInfo> _monitors = const [];
   List<Map<String, dynamic>> _appCommands = const [];
   Map<String, dynamic>? _latestStats;
+  String? _hostVersion;
   String? _activeMonitorId;
   String _statusText = 'Connecting...';
   String _lastDictated = '';
@@ -180,7 +182,17 @@ class _SessionScreenState extends State<SessionScreen>
       if (mounted) setState(() => _appCommands = cmds);
     });
     _session.statsStream.listen((stats) {
-      if (mounted) setState(() => _latestStats = stats);
+      if (!mounted) return;
+      final ver = stats['host_version'] as String?;
+      setState(() {
+        _latestStats = stats;
+        if (ver != null && ver.isNotEmpty) _hostVersion = ver;
+      });
+    });
+    _session.hostVersionStream.listen((ver) {
+      if (mounted && ver != null && ver.isNotEmpty) {
+        setState(() => _hostVersion = ver);
+      }
     });
     _session.clipboardStream.listen((text) {
       Pasteboard.writeText(text);
@@ -514,6 +526,15 @@ class _SessionScreenState extends State<SessionScreen>
                             style: const TextStyle(
                               fontSize: 12,
                               color: Colors.white60,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Client $kPocketDeskClientVersionLabel · Host ${_hostVersion != null ? "v$_hostVersion" : "unknown"}',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: Colors.white54,
+                              fontFamily: 'monospace',
                             ),
                           ),
                         ],
@@ -1577,7 +1598,9 @@ class _SessionScreenState extends State<SessionScreen>
                           'FPS: ${_latestStats?['fps'] ?? "--"} · '
                           '${_latestStats?['bitrate_kbps'] ?? "--"} kbps\n'
                           'Encode: ${_latestStats?['encode_ms'] ?? "--"} ms · '
-                          '${_latestStats?['codec'] ?? "H264"}',
+                          '${_latestStats?['codec'] ?? "H264"}\n'
+                          'Client: $kPocketDeskClientVersionLabel · '
+                          'Host: ${_hostVersion != null ? "v$_hostVersion" : "unknown"}',
                           style: const TextStyle(
                             fontFamily: 'monospace',
                             fontSize: 11,

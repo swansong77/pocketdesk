@@ -389,9 +389,11 @@ async fn e2e_pair_info_and_six_digit_code_pairing() {
             host_id,
             ed25519_pub,
             pairing_active,
+            host_version,
             ..
         } => {
             assert!(pairing_active);
+            assert_eq!(host_version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
             (host_id, ed25519_pub)
         }
         other => panic!("unexpected response: {other:?}"),

@@ -73,6 +73,7 @@ class PairInfo {
   final HostEndpoints endpoints;
   final List<String> macAddrs;
   final bool pairingActive;
+  final String? hostVersion;
 
   const PairInfo({
     required this.hostId,
@@ -81,6 +82,7 @@ class PairInfo {
     required this.endpoints,
     required this.macAddrs,
     required this.pairingActive,
+    this.hostVersion,
   });
 
   factory PairInfo.fromJson(Map<String, dynamic> json) {
@@ -95,6 +97,7 @@ class PairInfo {
       ),
       macAddrs: List<String>.from(json['mac_addrs'] as List? ?? const []),
       pairingActive: json['pairing_active'] as bool? ?? false,
+      hostVersion: json['host_version'] as String?,
     );
   }
 }

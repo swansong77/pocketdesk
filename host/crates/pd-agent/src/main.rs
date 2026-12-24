@@ -29,7 +29,7 @@ use tokio::sync::{Mutex, RwLock};
 use uuid::Uuid;
 
 #[derive(Debug, Parser)]
-#[command(name = "pd-agent", about = "PocketDesk Host Agent & WoL Proxy")]
+#[command(name = "pd-agent", version, about = "PocketDesk Host Agent & WoL Proxy")]
 struct Cli {
     /// TCP port for TLS + Ed25519 signaling and control
     #[arg(long, default_value_t = 47989)]
@@ -426,6 +426,7 @@ fn print_guided_setup(name: &str, host_id: &Uuid) {
 fn format_guided_setup(name: &str, host_id: &Uuid) -> String {
     let mut out = String::new();
     out.push_str("=== PocketDesk Host Diagnostics ===\n");
+    out.push_str(&format!("Host Version: v{}\n", env!("CARGO_PKG_VERSION")));
     out.push_str(&format!("Host: {name} ({host_id}) on {}\n", current_os_name()));
     out.push_str(&format!("LAN IPs: {:?}\n", detect_lan_ipv4_addrs()));
     out.push_str(&format!("MAC Addresses: {:?}\n", detect_mac_addresses()));

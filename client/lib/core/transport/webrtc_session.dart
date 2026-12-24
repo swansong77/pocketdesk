@@ -55,6 +55,12 @@ class PocketDeskSession {
       StreamController<List<Map<String, dynamic>>>.broadcast();
   final StreamController<Map<String, dynamic>> _statsCtrl =
       StreamController<Map<String, dynamic>>.broadcast();
+  final StreamController<String?> _hostVersionCtrl =
+      StreamController<String?>.broadcast();
+  String? _hostVersion;
+
+  String? get hostVersion => _hostVersion;
+  Stream<String?> get hostVersionStream => _hostVersionCtrl.stream;
 
   Stream<List<MonitorInfo>> get monitorsStream => _monitorsCtrl.stream;
   Stream<String> get activeMonitorStream => _activeMonitorCtrl.stream;
@@ -128,6 +134,13 @@ class PocketDeskSession {
 
     final (clientNonce, hostNonce) =
         await signaling.authenticate(host, identity);
+    final authVersion = signaling.lastHostVersion;
+    if (authVersion != null && authVersion.isNotEmpty) {
+      _hostVersion = authVersion;
+      if (!_disposed && !_hostVersionCtrl.isClosed) {
+        _hostVersionCtrl.add(authVersion);
+      }
+    }
     if (_disposed) {
       await _closeTransport();
       return;
@@ -335,6 +348,13 @@ class PocketDeskSession {
         _appCommandsCtrl.add(cmds);
         break;
       case 'stats_report':
+        final ver = data['host_version'] as String?;
+        if (ver != null && ver.isNotEmpty && ver != _hostVersion) {
+          _hostVersion = ver;
+          if (!_disposed && !_hostVersionCtrl.isClosed) {
+            _hostVersionCtrl.add(ver);
+          }
+        }
         _statsCtrl.add(data);
         break;
     }
@@ -559,6 +579,7 @@ class PocketDeskSession {
     await _focusedAppCtrl.close();
     await _appCommandsCtrl.close();
     await _statsCtrl.close();
+    await _hostVersionCtrl.close();
   }
 
   static String? _extractDtlsFingerprint(String sdp) {

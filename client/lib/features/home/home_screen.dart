@@ -8,6 +8,7 @@ import 'package:local_auth/local_auth.dart';
 import '../../app/theme.dart';
 import '../../app/widgets.dart';
 import '../../core/config/app_settings.dart';
+import '../../core/config/app_version.dart';
 import '../../core/config/home_widget_bridge.dart';
 import '../../core/discovery/discovery_service.dart';
 import '../../core/discovery/tailscale_cli_reader.dart';
@@ -330,6 +331,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _showHostDetails(PairedHost host) async {
+    final probe = _probes[host.hostId];
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -340,6 +342,13 @@ class _HomeScreenState extends State<HomeScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               _detailRow('Host ID', host.hostId),
+              _detailRow(
+                'Host Version',
+                probe?.hostVersion != null
+                    ? 'v${probe!.hostVersion}'
+                    : 'Unknown (offline or pre-0.1.23)',
+              ),
+              _detailRow('Client Version', kPocketDeskClientVersionLabel),
               _detailRow('Ed25519 Key', host.ed25519PubB64),
               _detailRow(
                 'LAN Endpoints',
@@ -1028,6 +1037,11 @@ class _HomeScreenState extends State<HomeScreen> {
                           label: 'E2EE P2P',
                           color: PocketDeskTheme.accent,
                         ),
+                        const StatusPill(
+                          icon: Icons.tag_outlined,
+                          label: 'Client $kPocketDeskClientVersionLabel',
+                          color: Colors.white54,
+                        ),
                       ],
                     ),
                   );
@@ -1037,13 +1051,17 @@ class _HomeScreenState extends State<HomeScreen> {
                 final probe = _probes[host.hostId];
                 final status = probe?.status ?? HostStatus.offline;
                 final path = probe?.path ?? ConnectionPath.unknown;
-                final subtitle = path == ConnectionPath.tailscale
+                final baseSubtitle = path == ConnectionPath.tailscale
                     ? (host.endpoints.magicDns ??
                         host.endpoints.tailscaleIp ??
                         'Tailscale')
                     : (host.endpoints.lan.firstOrNull ??
                         host.endpoints.tailscaleIp ??
                         'LAN');
+                final hostVer = probe?.hostVersion;
+                final subtitle = (hostVer != null && hostVer.isNotEmpty)
+                    ? '$baseSubtitle · v$hostVer'
+                    : baseSubtitle;
 
                 return HostDeviceCard(
                   name: host.name,

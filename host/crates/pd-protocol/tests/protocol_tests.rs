@@ -240,8 +240,65 @@ fn dock_export_and_wire_messages_roundtrip() {
         bitrate_kbps: 15_000,
         encode_ms: 4.2,
         codec: "H264".into(),
+        host_version: Some("0.1.22".into()),
     };
     let stats_json = serde_json::to_string(&stats).unwrap();
     let stats_back: ControlMessage = serde_json::from_str(&stats_json).unwrap();
     assert_eq!(stats_back, stats);
+}
+
+#[test]
+fn host_version_optional_backwards_compatibility() {
+    use pd_protocol::messages::SignalingMessage;
+
+    let legacy_auth_ok = r#"{"type":"auth_ok","host_name":"WinPC","os":"windows"}"#;
+    let parsed_auth: SignalingMessage = serde_json::from_str(legacy_auth_ok).unwrap();
+    assert!(matches!(
+        parsed_auth,
+        SignalingMessage::AuthOk {
+            host_version: None,
+            ..
+        }
+    ));
+
+    let legacy_pong = r#"{"type":"health_pong","host_id":"00000000-0000-0000-0000-000000000001","name":"Mac","os":"macos","ts_unix_ms":123}"#;
+    let parsed_pong: SignalingMessage = serde_json::from_str(legacy_pong).unwrap();
+    assert!(matches!(
+        parsed_pong,
+        SignalingMessage::HealthPong {
+            host_version: None,
+            ..
+        }
+    ));
+
+    let legacy_pair_info = r#"{"type":"pair_info_response","v":1,"host_id":"00000000-0000-0000-0000-000000000001","host_name":"Mac","ed25519_pub":"abc","mac_addrs":[],"lan_addrs":[],"tailscale_ip":null,"magic_dns":null,"pairing_active":true}"#;
+    let parsed_info: SignalingMessage = serde_json::from_str(legacy_pair_info).unwrap();
+    assert!(matches!(
+        parsed_info,
+        SignalingMessage::PairInfoResponse {
+            host_version: None,
+            ..
+        }
+    ));
+
+    let legacy_stats =
+        r#"{"type":"stats_report","fps":60.0,"bitrate_kbps":12000,"encode_ms":3.5,"codec":"H264"}"#;
+    let parsed_stats: ControlMessage = serde_json::from_str(legacy_stats).unwrap();
+    assert!(matches!(
+        parsed_stats,
+        ControlMessage::StatsReport {
+            host_version: None,
+            ..
+        }
+    ));
+
+    let versioned = SignalingMessage::AuthOk {
+        host_name: "Mac".into(),
+        os: "macos".into(),
+        host_version: Some("0.1.22".into()),
+    };
+    let json = serde_json::to_string(&versioned).unwrap();
+    assert!(json.contains("\"host_version\":\"0.1.22\""));
+    let roundtrip: SignalingMessage = serde_json::from_str(&json).unwrap();
+    assert_eq!(roundtrip, versioned);
 }

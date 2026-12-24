@@ -243,6 +243,7 @@ impl HostWebRtcSession {
                                     bitrate_kbps: cfg.bitrate_kbps,
                                     encode_ms,
                                     codec: "H264".into(),
+                                    host_version: Some(env!("CARGO_PKG_VERSION").to_string()),
                                 };
                                 if let Ok(json) = serde_json::to_string(&stats) {
                                     let _ = dc_watch.send_text(json).await;

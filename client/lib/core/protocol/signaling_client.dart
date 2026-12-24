@@ -15,6 +15,9 @@ class SignalingClient {
   final StreamController<Map<String, dynamic>> _incoming =
       StreamController<Map<String, dynamic>>.broadcast();
   final BytesBuilder _buffer = BytesBuilder();
+  String? _lastHostVersion;
+
+  String? get lastHostVersion => _lastHostVersion;
 
   SignalingClient._(this._socket, this.tlsFingerprintHex) {
     _socket.listen(
@@ -216,6 +219,7 @@ class SignalingClient {
     if (okMsg['type'] != 'auth_ok') {
       throw StateError('Authentication failed: $okMsg');
     }
+    _lastHostVersion = okMsg['host_version'] as String?;
     return (clientNonce, hostNonce);
   }
 

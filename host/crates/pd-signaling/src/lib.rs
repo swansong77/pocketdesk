@@ -150,6 +150,7 @@ async fn handle_connection(
                 tailscale_ip: ts.self_ip,
                 magic_dns: ts.self_dns_name,
                 pairing_active,
+                host_version: Some(env!("CARGO_PKG_VERSION").to_string()),
             };
             write_msg(&mut tls_stream, &resp).await?;
             return Ok(());
@@ -160,6 +161,7 @@ async fn handle_connection(
                 name: state.identity.name.clone(),
                 os: current_os_name().to_string(),
                 ts_unix_ms,
+                host_version: Some(env!("CARGO_PKG_VERSION").to_string()),
             };
             write_msg(&mut tls_stream, &pong).await?;
             return Ok(());
@@ -349,6 +351,7 @@ async fn handle_connection(
                 &SignalingMessage::AuthOk {
                     host_name: state.identity.name.clone(),
                     os: current_os_name().to_string(),
+                    host_version: Some(env!("CARGO_PKG_VERSION").to_string()),
                 },
             )
             .await?;

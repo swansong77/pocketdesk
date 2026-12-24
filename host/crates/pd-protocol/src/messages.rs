@@ -15,6 +15,8 @@ pub enum SignalingMessage {
         tailscale_ip: Option<String>,
         magic_dns: Option<String>,
         pairing_active: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host_version: Option<String>,
     },
     PairRequest {
         v: u32,
@@ -52,6 +54,8 @@ pub enum SignalingMessage {
     AuthOk {
         host_name: String,
         os: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host_version: Option<String>,
     },
     AuthRejected {
         reason: String,
@@ -85,6 +89,8 @@ pub enum SignalingMessage {
         name: String,
         os: String,
         ts_unix_ms: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host_version: Option<String>,
     },
 }
 
@@ -248,6 +254,8 @@ pub enum ControlMessage {
         bitrate_kbps: u32,
         encode_ms: f32,
         codec: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host_version: Option<String>,
     },
     FileTransferHeader {
         transfer_id: Uuid,

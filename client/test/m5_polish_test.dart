@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
@@ -5,6 +7,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pocketdesk_client/app/theme.dart';
 import 'package:pocketdesk_client/core/config/app_settings.dart';
+import 'package:pocketdesk_client/core/config/app_version.dart';
 import 'package:pocketdesk_client/core/config/dock_config.dart';
 import 'package:pocketdesk_client/core/config/home_widget_bridge.dart';
 import 'package:pocketdesk_client/core/discovery/discovery_service.dart';
@@ -49,6 +52,38 @@ void main() {
       expect(summary['status'], 'online');
       expect(summary['path'], 'Tailscale');
       expect(summary['deep_link'], 'pocketdesk://connect?host_id=h-win-1');
+    });
+  });
+
+  group('Version identification', () {
+    test('kPocketDeskClientVersion matches pubspec.yaml', () {
+      final pubspec = File('pubspec.yaml').readAsStringSync();
+      final match = RegExp(r'^version:\s*([^+\s]+)', multiLine: true)
+          .firstMatch(pubspec);
+      expect(match, isNotNull);
+      expect(kPocketDeskClientVersion, match!.group(1));
+      expect(kPocketDeskClientVersionLabel, 'v${match.group(1)}');
+    });
+
+    test('PairInfo parses optional host_version for backwards compatibility', () {
+      final withVersion = PairInfo.fromJson({
+        'host_id': 'h-1',
+        'host_name': 'Mac',
+        'ed25519_pub': 'pub',
+        'lan_addrs': ['192.168.1.11:47989'],
+        'pairing_active': true,
+        'host_version': '0.1.22',
+      });
+      expect(withVersion.hostVersion, '0.1.22');
+
+      final legacy = PairInfo.fromJson({
+        'host_id': 'h-1',
+        'host_name': 'Mac',
+        'ed25519_pub': 'pub',
+        'lan_addrs': ['192.168.1.11:47989'],
+        'pairing_active': true,
+      });
+      expect(legacy.hostVersion, isNull);
     });
   });
 

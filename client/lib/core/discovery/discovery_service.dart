@@ -31,6 +31,7 @@ class HostProbeResult {
   final String? lanEndpoint;
   final bool tailscaleReachable;
   final String? tailscaleEndpoint;
+  final String? hostVersion;
 
   const HostProbeResult({
     required this.status,
@@ -40,6 +41,7 @@ class HostProbeResult {
     this.lanEndpoint,
     this.tailscaleReachable = false,
     this.tailscaleEndpoint,
+    this.hostVersion,
   });
 }
 
@@ -105,50 +107,58 @@ class DiscoveryService {
         host.endpoints.magicDns!.trim(),
     ];
 
-    Future<String?> probeLan() async {
+    Future<({String endpoint, String? hostVersion})?> probeLan() async {
       for (final ep in lanCandidates) {
         final (ip, port) = _splitEndpoint(ep, host.signalingPort);
-        if (await _healthPing(ip, port, const Duration(milliseconds: 500))) {
-          return '$ip:$port';
+        final ping = await _healthPing(ip, port, const Duration(milliseconds: 500));
+        if (ping.ok) {
+          return (endpoint: '$ip:$port', hostVersion: ping.hostVersion);
         }
       }
       return null;
     }
 
-    Future<String?> probeTailscale() async {
+    Future<({String endpoint, String? hostVersion})?> probeTailscale() async {
       for (final target in tsTargets) {
         final (ip, port) = _splitEndpoint(target, host.signalingPort);
-        if (await _healthPing(ip, port, const Duration(milliseconds: 3500))) {
-          return '$ip:$port';
+        final ping = await _healthPing(ip, port, const Duration(milliseconds: 3500));
+        if (ping.ok) {
+          return (endpoint: '$ip:$port', hostVersion: ping.hostVersion);
         }
       }
       return null;
     }
 
-    final results = await Future.wait<String?>([probeLan(), probeTailscale()]);
-    final lanEp = results[0];
-    final tsEp = results[1];
+    final results =
+        await Future.wait<({String endpoint, String? hostVersion})?>([
+      probeLan(),
+      probeTailscale(),
+    ]);
+    final lanRes = results[0];
+    final tsRes = results[1];
 
-    if (lanEp != null) {
+    if (lanRes != null) {
       return HostProbeResult(
         status: HostStatus.online,
         path: ConnectionPath.lan,
-        activeEndpoint: lanEp,
+        activeEndpoint: lanRes.endpoint,
         lanReachable: true,
-        lanEndpoint: lanEp,
-        tailscaleReachable: tsEp != null,
-        tailscaleEndpoint: tsEp,
+        lanEndpoint: lanRes.endpoint,
+        tailscaleReachable: tsRes != null,
+        tailscaleEndpoint: tsRes?.endpoint,
+        hostVersion: lanRes.hostVersion ?? tsRes?.hostVersion,
       );
     }
 
-    if (tsEp != null) {
+    if (tsRes != null) {
       return HostProbeResult(
         status: HostStatus.online,
         path: ConnectionPath.tailscale,
-        activeEndpoint: tsEp,
+        activeEndpoint: tsRes.endpoint,
         lanReachable: false,
         tailscaleReachable: true,
-        tailscaleEndpoint: tsEp,
+        tailscaleEndpoint: tsRes.endpoint,
+        hostVersion: tsRes.hostVersion,
       );
     }
 
@@ -215,7 +225,8 @@ class DiscoveryService {
     }
   }
 
-  Future<bool> _healthPing(String ip, int port, Duration timeout) async {
+  Future<({bool ok, String? hostVersion})> _healthPing(
+      String ip, int port, Duration timeout) async {
     try {
       final client = await SignalingClient.connect(ip, port, timeout: timeout);
       await client.send({
@@ -224,9 +235,13 @@ class DiscoveryService {
       });
       final pong = await client.messages.first.timeout(timeout);
       await client.close();
-      return pong['type'] == 'health_pong';
+      if (pong['type'] == 'health_pong') {
+        final version = pong['host_version'] as String?;
+        return (ok: true, hostVersion: version);
+      }
+      return (ok: false, hostVersion: null);
     } catch (_) {
-      return false;
+      return (ok: false, hostVersion: null);
     }
   }
 
