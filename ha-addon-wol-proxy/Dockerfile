@@ -13,8 +13,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
-WORKDIR /src
-RUN git clone --depth 1 --branch "${POCKETDESK_REF}" "${POCKETDESK_REPO}" pocketdesk
+WORKDIR /src/pocketdesk
+RUN git init \
+    && git remote add origin "${POCKETDESK_REPO}" \
+    && git fetch --depth 1 origin "${POCKETDESK_REF}" \
+    && git checkout --detach FETCH_HEAD
 WORKDIR /src/pocketdesk/host
 RUN cargo build --release -p pd-agent
 
