@@ -1,7 +1,7 @@
 name: pocketdesk_client
 description: Private cross-platform remote desktop client for PocketDesk.
 publish_to: "none"
-version: 0.1.25+26
+version: 0.1.26+27
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
