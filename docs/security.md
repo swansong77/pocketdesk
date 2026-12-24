@@ -35,6 +35,7 @@ On the client: swipe or select **Remove Host** in the Home screen `⋯` menu. Re
 ## 3. Destructive Commands & Power Safety
 
 - `ControlMessage::PowerCommand { action, confirmed }` refuses any `Sleep`, `Restart`, `Shutdown`, or `Lock` execution on the host (`pd-system/src/power.rs`) unless `confirmed == true`.
+- Host display controls (`WakeDisplay`, `SleepDisplay`, `SetKeepAwake`) execute only over an already mutually-authenticated WebRTC `control` DataChannel and acknowledge status via `HostSpecialAck`.
 - The Flutter client **never** dispatches a power command from a single tap; it requires confirmation in the bottom-sheet power menu, keeping normal in-session controls modal-free.
 - File transfers write into the user's Downloads/PocketDesk inbox folder with sanitized filenames and atomic SHA-256 verification.
 

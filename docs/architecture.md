@@ -36,13 +36,13 @@ PocketDesk maintains strict boundaries between **capture**, **encoding**, **tran
 | Crate | Responsibility | Key Types / Entrypoints |
 |---|---|---|
 | `pd-protocol` | Canonical wire structs, Ed25519 signing/verification helpers, QR schema, replay guard, dock JSON | `SignalingMessage`, `InputMessage`, `ControlMessage`, `QrPairingPayload`, `ReplayGuard`, `DockLayoutExport` |
-| `pd-capture` | Monitor enumeration and frame grabber emitting `CapturedFrame` (`Bgra8` / `Rgba8`) | `ScreenCapturer`, `DxgiCapturer` (Win), `CoreGraphicsCapturer` (macOS), `LinuxCapturer`, `SyntheticCapturer` |
+| `pd-capture` | Monitor enumeration and frame grabber emitting `CapturedFrame` (`Bgra8` / `Rgba8`) | `ScreenCapturer`, `DxgiCapturer` (Win), `MacOsCapturer` + `VirtualDisplayGuard` + `KeepAwakeGuard` (macOS dark-screen `CGVirtualDisplay` capture & IOKit/HID wake), `LinuxCapturer`, `SyntheticCapturer` |
 | `pd-encode` | Hardware/software video encoding to Annex-B H.264 access units + capability probes | `VideoEncoder`, `VideoToolboxEncoder` (macOS), `OpenH264Encoder`, `probe_available_encoders()` |
 | `pd-input` | Low-latency OS mouse, scroll, keycode, Unicode text, and sticky-modifier reset injection | `InputInjector`, `WindowsInputInjector`, `MacOsInputInjector`, `LinuxInputInjector`, `RecordingInjector` |
 | `pd-system` | Paired peer JSON store, WoL magic packets, Tailscale CLI status, installed apps + PNG icon extraction, foreground window detection, power actions, clipboard, SHA-256 file receiver, OS permission checks | `PeerStore`, `send_magic_packet()`, `enumerate_installed_apps()`, `get_focused_app()`, `FileTransferReceiver`, `check_host_permissions()` |
 | `pd-webrtc` | `webrtc-rs` PeerConnection setup, bounded capture/encode thread, H.264 + Opus RTP sample pumps, DataChannel dispatch, adaptive FPS/bitrate control | `HostWebRtcSession`, `AdaptiveQualityController` |
 | `pd-signaling` | Ephemeral `rcgen`/`rustls` TLS 1.3 TCP server, mutual Ed25519 challenge-response, WoL proxy handler, `_pocketdesk._tcp.local.` mDNS advertiser | `run_signaling_server()`, `MdnsAdvertiser` |
-| `pd-agent` | User-facing CLI binary, guided setup report, QR terminal renderer, Win32 Tray UI (`tray_win`), Win32 SCM service wrapper (`service_win`) | `main.rs`, `--serve`, `--tray`, `--service`, `--headless-proxy` |
+| `pd-agent` | User-facing CLI binary (`--version`), guided setup report, QR terminal renderer, macOS menu bar (`tray_macos` with `Cmd+R`/`Cmd+Q`), Win32 Tray UI (`tray_win`), Win32 SCM service wrapper (`service_win`), reboot auto-start (`autostart`) | `main.rs`, `--serve`, `--tray`, `--service`, `--headless-proxy`, `--enable-autostart` |
 
 ## 2. Real-Time Media & Threading Model
 
@@ -61,7 +61,7 @@ PocketDesk creates four specialized DataChannels per PeerConnection:
 |---|---|---|
 | `input_unreliable` | `ordered: false`, `maxRetransmits: 0` | High-frequency `PointerMove`, `PointerAbs`, `Scroll` deltas (dropped rather than queued if congested) |
 | `input_reliable` | `ordered: true` | `MouseButton`, `KeyEvent`, `TextInput`, `ModifierReset` (never dropped or reordered) |
-| `control` | `ordered: true` | `ListMonitors`/`SelectMonitor`, `ListApps`/`LaunchApp`, `FocusedAppChanged`, `GetAppCommands`, `ClipboardSync`/`ClipboardPull`, `SetStreamQuality`, `SetAudioMute`, `BiometricUnlock`, `PowerCommand`, `StatsReport` |
+| `control` | `ordered: true` | `ListMonitors`/`SelectMonitor`, `RequestKeyframe`, `WakeDisplay`/`SleepDisplay`/`SetKeepAwake`/`HostSpecialAck`, `ListApps`/`LaunchApp`, `FocusedAppChanged`, `GetAppCommands`, `ClipboardSync`/`ClipboardPull`, `SetStreamQuality`, `SetAudioMute`, `BiometricUnlock`, `PowerCommand`, `StatsReport` |
 | `file` | `ordered: true` | `FileTransferHeader` (UUID + SHA-256), base64 `FileTransferChunk`s, `FileTransferAck` |
 
 ## 4. Client Modules & Visual Design System
@@ -73,3 +73,5 @@ PocketDesk creates four specialized DataChannels per PeerConnection:
   - Online/Healthy emerald: `#35D07F`
 - **Landscape / Portrait Contiguous Workspace:** In portrait phone view, default `VideoAlignment.topOrLeft` docks the remote desktop at the top edge while preserving its exact aspect ratio, merging all black-bar space into a contiguous bottom thumb-reach zone managed by `LetterboxLayoutSolver`.
 - **Responsive Layouts:** Automatically switches between single-pane phone, dual-pane stacked/side-by-side foldables/desktops, and `2×2` grid on tablets (`MultiSessionScreen` + `SplitScreenCoordinator`).
+- **Version Identity (`client/lib/core/config/app_version.dart`):** Pure-Dart version constant (`kPocketDeskClientVersion`) kept in sync with `pubspec.yaml` via unit test — avoids adding `package_info_plus` so no `objective_c.framework` (`minos 13.0`) enters macOS bundles.
+- **macOS 12.0+ Monterey Compatibility:** Pins `path_provider_foundation` and `shared_preferences_foundation` `<2.6.0` in `client/pubspec.yaml` and sets `FLTEnableImpeller = false` in `client/macos/Runner/Info.plist` (Skia renderer instead of Impeller `MetalSDF` for Intel `x86_64` macOS 12.7.6 stability).

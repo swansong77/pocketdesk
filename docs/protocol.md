@@ -15,9 +15,16 @@ All PocketDesk control connections use **JSON over TLS 1.3** with an explicit **
   +----------------------+----------------------------------+
   ```
 
-## 2. One-Time QR Pairing
+## 2. One-Time QR & Zero-Camera Quick Code Pairing
 
-The host generates a cryptographically random 16-byte `pair_token` valid for 300 seconds (`exp = unix_timestamp_now() + 300`) and displays it as a terminal QR code and raw JSON (`QrPairingPayload`):
+The host generates a cryptographically random 16-byte `pair_token` **and** a 6-digit `short_code` valid for 300 seconds (`exp = unix_timestamp_now() + 300`).
+
+### Zero-Camera Discovery (`PairInfoRequest` / `PairInfoResponse`)
+Devices without a camera can query host identity metadata before submitting a 6-digit Quick Code (never leaks the secret token or code):
+- **Client → Host:** `PairInfoRequest`
+- **Host → Client:** `PairInfoResponse { v: 1, host_id, host_name, ed25519_pub, mac_addrs, lan_addrs, tailscale_ip, magic_dns, pairing_active, host_version? }`
+
+### QR Payload (`QrPairingPayload`)
 
 ```json
 {
@@ -55,7 +62,15 @@ Every subsequent connection (WebRTC signaling, status health ping, or Wake-on-LA
    - Host signs: `"PD-AUTH-HOST-V1" || client_nonce || host_nonce || tls_fp`.
 4. **Client check & response:** Verifies `AuthChallenge.signature` using the pinned host `ed25519_pub`. If valid, replies `AuthVerify { signature }` where:
    - Client signs: `"PD-AUTH-CLIENT-V1" || client_nonce || host_nonce || tls_fp`.
-5. **Host verification:** Verifies `AuthVerify.signature` against stored `client_pub_b64`, then replies `AuthOk { host_name, os }`.
+5. **Host verification:** Verifies `AuthVerify.signature` against stored `client_pub_b64`, then replies `AuthOk { host_name, os, host_version? }`.
+
+### Optional `host_version` Field (Added in `v0.1.23`)
+`PairInfoResponse`, `AuthOk`, `HealthPong`, and `StatsReport` carry an optional backwards-compatible field:
+```rust
+#[serde(default, skip_serializing_if = "Option::is_none")]
+host_version: Option<String>
+```
+Clients display `Host v<version>` when present (or `unknown` for pre-`0.1.23` hosts) without breaking older clients or hosts.
 
 ## 4. WebRTC SDP & DTLS Fingerprint Binding
 
@@ -114,8 +129,9 @@ All messages encode with `"type"` in `snake_case`:
 - `modifier_reset`: `{ "type": "modifier_reset" }` *(reliable; releases stuck Shift/Ctrl/Alt/Win keys on disconnect/focus loss)*
 
 ### `ControlMessage` (`control`)
-- Displays: `list_monitors`, `monitors_list { monitors, active_id }`, `select_monitor { monitor_id }`
-- Adaptive Stream: `set_stream_quality { target_fps, max_bitrate_kbps, max_width? }`, `stats_report { fps, bitrate_kbps, encode_ms, codec }`
+- Displays & Recovery: `list_monitors`, `monitors_list { monitors, active_id }`, `select_monitor { monitor_id }`, `request_keyframe`
+- Host Special Display Controls (`v0.1.22`+): `wake_display`, `sleep_display`, `set_keep_awake { enabled }`, `host_special_ack { command, ok, message }`
+- Adaptive Stream: `set_stream_quality { target_fps, max_bitrate_kbps, max_width? }`, `stats_report { fps, bitrate_kbps, encode_ms, codec, host_version? }`
 - Audio & Unlock: `set_audio_mute { muted }`, `biometric_unlock { password }`
 - Apps & Context: `list_apps`, `apps_list { apps }`, `launch_app { app_id_or_command }`, `focused_app_changed { app_id, title, executable }`, `get_app_commands { executable }`, `app_commands_list { executable, commands }`
 - Clipboard: `clipboard_sync { text }`, `clipboard_pull`

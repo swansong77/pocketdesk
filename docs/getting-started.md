@@ -61,29 +61,33 @@ Download the latest release binaries from **[GitHub Releases](https://github.com
 | **Android** | `pocketdesk-client-android.apk` | Open the APK on your phone/tablet and allow installs from your browser/files app. |
 | **iOS / iPadOS (\$0)** | `pocketdesk-client-ios-unsigned.ipa` | Sideload with **AltStore**, **SideStore**, or **Sideloadly** using a free Apple ID ([iOS Setup Guide](setup/ios.md)). |
 | **Windows Client** | `pocketdesk-client-windows-x86_64.zip` | Extract and launch `pocketdesk_client.exe`. |
-| **macOS Client** | `pocketdesk-client-macos.zip` | Extract and open `pocketdesk_client.app`. |
+| **macOS Client** | `pocketdesk-client-macos.zip` | Extract and open **`PocketDesk.app`** (macOS 12.0+ Monterey–current, Intel & Apple Silicon). If downloaded via Safari, run `xattr -dr com.apple.quarantine /Applications/PocketDesk.app` (or right-click → **Open**). |
 | **Linux Client** | `pocketdesk-client-linux-x86_64.tar.gz` | Extract and run `./pocketdesk_client`. |
 
 ---
 
-## Step 3 · Pair Once with QR Code
+## Step 3 · Pair Once (QR Code, 6-Digit Quick Code, or JSON)
 
-1. Make sure `pd-agent --serve --print-qr` is running on your PC.
+1. Make sure `pd-agent --serve --print-qr` (or **PocketDesk Host** tray/menu bar) is running on your PC.
 2. Open **PocketDesk** on your phone/client and tap **Pair PC**.
-3. Point your camera at the QR code printed in the PC terminal (or tap **Paste JSON** on desktop/simulator setups).
+3. Choose the easiest pairing method:
+   - **Camera QR Scan:** Point your camera at the QR code shown by the host.
+   - **Zero-Camera 6-Digit Quick Code:** Enter the host IP/hostname and the 6-digit code printed by the host menu bar/tray or terminal.
+   - **Paste JSON:** Copy the pairing JSON payload on desktop/simulator setups.
 4. Both devices exchange and pin **Ed25519 cryptographic identities**—unpaired devices are rejected even on the same Wi-Fi or tailnet.
 
 ---
 
-## Step 4 · Connect Anywhere (Tailscale & Remote Wake-on-LAN)
+## Step 4 · Connect Anywhere & Wake Hosts Easily
 
 - **On Home Wi-Fi / LAN:** PocketDesk automatically discovers paired hosts over mDNS (`< 60 ms` glass-to-glass latency target).
-- **Away from Home (Tailscale):** Install Tailscale normally on your PC and phone. PocketDesk automatically tries your PC's Tailscale IP / MagicDNS name when off-LAN.
-- **Wake a Sleeping Desktop Remotely:** Standard Wake-on-LAN magic packets cannot traverse Tailscale alone. Run an always-on paired device at home (e.g., Raspberry Pi, NAS, or always-on Mac/Linux/Windows box) in proxy mode:
+- **Away from Home (Tailscale):** Install Tailscale normally on your PC and phone. PocketDesk probes LAN and Tailscale concurrently and falls back automatically when off-LAN.
+- **Easy Wake-Host Deployment (Away from Home):** Standard Wake-on-LAN magic packets cannot traverse Tailscale alone. Deploy an always-on paired **WoL Proxy** on a Raspberry Pi, Linux mini PC, NAS, or always-on Mac in one command:
   ```bash
-  pd-agent --headless-proxy --port 47989
+  curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/deploy-wake-proxy.sh | bash -s -- --firewall
   ```
-  Then open **⋯ → WoL Proxy & Biometrics** on your desktop's card in PocketDesk and select that proxy device. See [Tailscale & Wake-on-LAN](setup/tailscale-wol.md).
+  (On Windows: `.\scripts\setup-windows.ps1 -Role Proxy`. On **Home Assistant OS / Raspberry Pi**: install the **PocketDesk WoL Proxy** add-on — see [Home Assistant Setup](setup/home-assistant.md).) Pair the proxy once, then open **⋯ → Settings → Wake-on-LAN Proxy** on your desktop's card in PocketDesk. See [Tailscale & Easy Wake-Host Deployment](setup/tailscale-wol.md).
+- **Wake a Dark/Locked Screen (Host Already Online):** Tap the **sun icon** in the top session pill, the **Wake Screen** banner on virtual displays, or **Menu → HOST SPECIAL COMMANDS** (`Wake Display`, `Sleep Display`, `Keep Display Awake`).
 
 ---
 
@@ -101,7 +105,12 @@ Download the latest release binaries from **[GitHub Releases](https://github.com
 
 | Symptom | Fix |
 |---|---|
-| Camera error during QR scan | Grant Camera permission in OS Settings, or copy the JSON payload shown by `pd-agent --print-qr` and use **Paste JSON**. |
+| Camera error during QR scan | Grant Camera permission in OS Settings, or use **6-Digit Quick Code** / **Paste JSON**. |
 | Host shows **Offline** on Wi-Fi | Confirm `pd-agent` is running (`pd-agent --setup-check`) and firewall allows TCP `47989` + UDP WebRTC on Private/Tailscale profiles. |
-| Cursor moves, clicks fail on macOS | Enable **Accessibility** and **Screen Recording** for `pd-agent` (and your terminal app if launched interactively). |
-| Cannot wake desktop over 4G/5G | Enable Wake-on-LAN in BIOS + Ethernet adapter settings, and configure an always-on `--headless-proxy` device on your home LAN. |
+| macOS Gatekeeper *"Apple cannot check it for malicious software"* | Run `xattr -dr com.apple.quarantine /Applications/PocketDesk.app` (or right-click → **Open**). |
+| macOS Monterey (12.x) Intel opens with no window | Use **`v0.1.26+`** (sets `FLTEnableImpeller = false` for Skia rendering and packages directly as `PocketDesk.app`). |
+| Cyan scanning bar appears instead of desktop | Host fell back to `SyntheticCapturer` because Screen Recording permission is missing/stale after upgrade, or run `v0.1.25+` if the monitor was fully off at startup. |
+| Display wake works once then stops | Update the host to **`v0.1.25+`** (releases prior IOKit wake assertions, sends a HID nudge, and keeps `CGVirtualDisplay` alive until the monitor returns). |
+| Checking host/client version mismatch | Run `pd-agent --version` / `--setup-check`, check the Host menu bar/tray header, or view **Client / Host version** on Home PC cards, Session Menu, and Stats HUD (`v0.1.23+`). |
+| Cursor moves, clicks fail on macOS | Enable **Accessibility** and **Screen Recording** for `PocketDesk Host.app` (and your terminal app if launched interactively). |
+| Cannot wake desktop over 4G/5G | Enable Wake-on-LAN in BIOS + Ethernet adapter settings, and deploy an always-on WoL proxy using [`scripts/deploy-wake-proxy.sh`](../scripts/deploy-wake-proxy.sh). |

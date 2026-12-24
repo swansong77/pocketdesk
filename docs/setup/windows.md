@@ -20,7 +20,8 @@ cargo build --release -p pd-agent
 | Mode | Command | When to Use |
 |---|---|---|
 | **Interactive Console** | `pd-agent.exe --serve --print-qr` | Quick CLI start, terminal QR pairing, stdout diagnostics |
-| **System Tray App** | `pd-agent.exe --tray` | Daily desktop use with tray status, setup check & QR launch |
+| **System Tray App** | `pd-agent.exe --tray` | Daily desktop use with **`PocketDesk Host v<version>`** tooltip/menu header, setup check & QR launch |
+| **Headless WoL Proxy** | `.\scripts\setup-windows.ps1 -Role Proxy` | Always-on proxy to wake other sleeping LAN desktops over Tailscale |
 | **Windows Service** | `pd-agent.exe --install-service` (Admin), then `sc start PocketDeskAgent` | Needed to receive input at the **Windows Lock Screen**, Ctrl+Alt+Del Secure Attention Sequence, and **UAC elevation prompts** |
 
 > [!NOTE]

@@ -28,11 +28,12 @@ cargo check --target x86_64-unknown-linux-gnu -p pd-capture -p pd-input -p pd-sy
 
 ### Runtime Smoke Checks
 ```bash
-# Inspect OS permissions, available hardware encoders, LAN/Tailscale IPs, and generate pairing QR
+# Inspect version, OS permissions, hardware encoders, LAN/Tailscale IPs, and generate pairing QR
+./target/release/pd-agent --version
 cargo run -p pd-agent -- --setup-check --print-qr
 
-# Run headless WoL proxy (e.g. Raspberry Pi on home LAN + Tailscale)
-cargo run --release -p pd-agent -- --headless-proxy --port 47989
+# Deploy headless WoL proxy (Linux / Raspberry Pi / macOS)
+./scripts/deploy-wake-proxy.sh --status
 ```
 
 ---
@@ -66,11 +67,15 @@ flutter test --no-pub
 # Build Android debug APK
 flutter build apk --debug
 
-# Build macOS desktop app
+# Build macOS desktop app (Monterey 12.0+ compatible: Skia + pinned <2.6.0 foundation plugins)
 # Note: with mixed CocoaPods + SwiftPM plugins on Xcode 27+, use CocoaPods mode cleanly:
 flutter config --no-enable-swift-package-manager
 flutter build macos --debug
+../scripts/verify-macos-minos.sh --allow-single-arch build/macos/Build/Products/Debug/pocketdesk_client.app
 ```
+
+> [!NOTE]
+> `client/pubspec.yaml` intentionally pins `path_provider_foundation` and `shared_preferences_foundation` to `<2.6.0` via `dependency_overrides` so `objective_c.framework` (`minos 13.0`) is excluded, and `client/macos/Runner/Info.plist` sets `FLTEnableImpeller = false` so older Intel macOS 12.7.6 GPUs render with Skia instead of stalling on Impeller `MetalSDF`. Always run `scripts/verify-macos-minos.sh` on release `.app` bundles (`max=12.0`, universal `x86_64`/`arm64`).
 
 ### Zero-Fee ($0) iOS Build, Lint & Packaging Commands
 All three zero-fee iOS paths work without paid Apple Developer secrets (see [docs/setup/ios.md](setup/ios.md) for full instructions, `CoreSimulator` mismatch notes, and sideloading steps):

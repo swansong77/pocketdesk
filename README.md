@@ -5,12 +5,13 @@ Private, zero-backend, cross-platform remote desktop for your own PCs across **h
 **[Getting Started Guide](docs/getting-started.md)** · **[Latest Downloads](https://github.com/swansong77/pocketdesk/releases/latest)**
 
 - **Zero third-party relays, vendor servers, accounts, or telemetry** — every byte flows directly device-to-device.
-- **Mutual Ed25519 device authentication** pinned via one-time QR pairing, even inside your Tailscale tailnet.
-- **WebRTC media & DataChannels** (`< 60 ms` glass-to-glass LAN target) with hardware-backed encoding probes (`VideoToolbox` / `MediaFoundation` / `VAAPI` / `NVENC`) + OpenH264 software fallback, Opus audio streaming, adaptive FPS/bitrate, Trackpad & Touch modes, sticky-modifier soft keyboard, and Bluetooth HID pass-through.
-- **Wake-on-LAN & Tailscale WoL Proxy:** Direct LAN magic packets plus Ed25519-signed `WakeRequest` routed via `--headless-proxy` on any always-on paired device on your tailnet, with live `Online / Asleep / Offline / Waking…` polling and auto-connect.
+- **Mutual Ed25519 device authentication** pinned via one-time QR pairing or **6-digit Quick Code** (zero-camera devices), even inside your Tailscale tailnet.
+- **WebRTC media & DataChannels** (`< 60 ms` glass-to-glass LAN target) with hardware-backed encoding probes (`VideoToolbox` / `MediaFoundation` / `VAAPI` / `NVENC`) + OpenH264 software fallback, Opus audio streaming, adaptive FPS/bitrate, Trackpad & Touch modes, sticky-modifier soft keyboard, macOS lock-screen dual-layer ASCII typing, and Bluetooth HID pass-through.
+- **Wake-on-LAN, Tailscale WoL Proxy & Host Display Controls:** Direct LAN magic packets, one-command always-on WoL proxy deployment ([`scripts/deploy-wake-proxy.sh`](scripts/deploy-wake-proxy.sh)), dark-screen `CGVirtualDisplay` capture on macOS when external HDMI/DP monitors sleep, and in-session **Wake Display / Sleep Display / Keep Display Awake** controls.
+- **Version Identification & Native App Branding:** Host (`pd-agent --version`, `--setup-check`, menu bar/tray, optional protocol `host_version`) and client (`vX.Y.Z` on Home, PC cards, Settings, Session Menu, and Stats HUD) clearly expose versions to catch mismatches. Clients appear as **`PocketDesk`** (`PocketDesk.app` on macOS 12.0+ Monterey–current) and hosts as **`PocketDesk Host`**.
 - **Movable Dock & Smart Letterbox Tool Panels:** Edge-snapping top/bottom dock per device and orientation, auto-hide, shortcut recorder, host app launcher with icon extraction, per-app auto-switching profiles, JSON import/export, and aspect-preserving black-bar tool panels (`Trackpad`, `Scroll Strip`, `Shortcut Grid`, `Media & Volume`, `Zoom Slider`) with draggable floating overlay fallback.
 - **Split Screen & Multi-PC Control:** 2-pane side-by-side, 2-pane stacked, and 2×2 grid layouts on phones/foldables/tablets/desktops, tap-to-focus outlines, maximize/swap controls, and automatic unfocused-pane FPS throttling (`60 fps` focused / `12 fps` unfocused).
-- **Phase 3 Polish:** App-aware command presets, dictation-to-PC text injection, opt-in biometric unlock (Keystore/Keychain-backed), audio mute toggle, haptics, live WebRTC telemetry HUD, and Android home-screen widget.
+- **Phase 3 Polish:** App-aware command presets, dictation-to-PC text injection, opt-in biometric unlock (Keystore/Keychain-backed), audio mute toggle, haptics, live WebRTC telemetry HUD, mobile resume keyframe recovery, and Android home-screen widget.
 
 ## Documentation Index
 
@@ -26,7 +27,9 @@ Private, zero-backend, cross-platform remote desktop for your own PCs across **h
 | [macOS Host Setup](docs/setup/macos.md) | Screen Recording, Accessibility, Local Network, VideoToolbox H.264 |
 | [Linux Host Setup](docs/setup/linux.md) | X11/Wayland outputs, `/dev/uinput`, VAAPI/NVENC probes, Raspberry Pi WoL proxy |
 | [iOS Client Setup ($0 Paths)](docs/setup/ios.md) | Free Personal Apple ID signing, `x86_64`/Rosetta Simulator, unsigned `.ipa` for AltStore/Sideloadly |
-| [Tailscale & Wake-on-LAN](docs/setup/tailscale-wol.md) | Tailscale MagicDNS/IP pairing, BIOS/NIC WoL settings, `--headless-proxy` |
+| [Tailscale & Wake-on-LAN](docs/setup/tailscale-wol.md) | Tailscale MagicDNS/IP pairing, BIOS/NIC WoL settings, **easy wake host deployment** (`scripts/deploy-wake-proxy.sh`), in-session Wake Display |
+| [Home Assistant (Raspberry Pi)](docs/setup/home-assistant.md) | Native **Home Assistant OS Add-on** (`ha-addon-wol-proxy/`) + optional YAML dashboard button |
+| [Changelog](docs/CHANGELOG.md) | Complete release history from `v0.1.6` through `v0.1.26` |
 
 ## Repository Layout
 
@@ -80,7 +83,7 @@ curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/
 
 # Non-interactive examples (including custom external-drive install location):
 curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash -s -- --role both --install-dir /Volumes/SamsungT7/Applications/PocketDesk --yes
-curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash -s -- --role proxy --service --yes
+curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/deploy-wake-proxy.sh | bash -s -- --firewall
 curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash -s -- --role client --android --ios --yes
 curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash -s -- --doctor
 ```
@@ -97,7 +100,7 @@ Publishing a version tag (`git tag v0.1.0 && git push origin v0.1.0`) or dispatc
 | **Linux Host / Proxy** | `pocketdesk-host-linux-x86_64.tar.gz` | Extract and run `./pd-agent --serve --print-qr` or `--headless-proxy` |
 | **Android Client** | `pocketdesk-client-android.apk` | Sideload APK directly onto Android phone/tablet |
 | **Windows Client** | `pocketdesk-client-windows-x86_64.zip` | Unzip and run `pocketdesk_client.exe` |
-| **macOS Client** | `pocketdesk-client-macos.zip` | Unzip and open `pocketdesk_client.app` |
+| **macOS Client** | `pocketdesk-client-macos.zip` | Extract and open **`PocketDesk.app`** (macOS 12.0+ Monterey–current, Intel & Apple Silicon; run `xattr -dr com.apple.quarantine PocketDesk.app` if downloaded via Safari) |
 | **Linux Client** | `pocketdesk-client-linux-x86_64.tar.gz` | Extract and run `./pocketdesk_client` |
 | **iOS Client ($0)** | `pocketdesk-client-ios-unsigned.ipa` (GitHub Release & `.github/workflows/ios-unsigned-ipa.yml`) or source (`client/ios`) | Sideload unsigned `.ipa` via AltStore / SideStore / Sideloadly, or run `./scripts/install-client.sh --ios` — see [iOS Setup](docs/setup/ios.md) |
 

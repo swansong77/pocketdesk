@@ -32,23 +32,14 @@ sudo ufw allow in on eth0 to any port 47989 proto tcp
 ```
 
 ## 3. Always-On Headless WoL Proxy (Raspberry Pi / Mini PC)
-A dedicated Linux box on your home Ethernet LAN + Tailscale tailnet can wake sleeping Windows/Linux desktops while you are away from home without running any desktop environment (`DISPLAY` not required):
+A dedicated Linux box on your home Ethernet LAN + Tailscale tailnet can wake sleeping Windows/Linux desktops while you are away from home without running any desktop environment (`DISPLAY` not required).
 
+**One-command deployment** (installs `pd-agent`, enables `pocketdesk-wol-proxy.service` on boot, checks Tailscale, and optionally opens firewall port `47989/tcp`):
 ```bash
-cargo build --release -p pd-agent
-./target/release/pd-agent --headless-proxy --port 47989 --print-qr
+curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/deploy-wake-proxy.sh | bash -s -- --firewall
 ```
-Pair the proxy once by scanning its QR code in the PocketDesk client, then choose it in **Client Settings → WoL Proxy** for your wired desktops. Recommended `systemd` service unit:
-```ini
-[Unit]
-Description=PocketDesk Headless Tailscale WoL Proxy
-After=network-online.target tailscaled.service
-
-[Service]
-ExecStart=/usr/local/bin/pd-agent --headless-proxy --port 47989
-Restart=on-failure
-RestartSec=3
-
-[Install]
-WantedBy=multi-user.target
+Test waking a target PC immediately from the proxy:
+```bash
+./scripts/deploy-wake-proxy.sh --test-wake AA:BB:CC:DD:EE:FF 192.168.1.255
 ```
+See [Tailscale & Easy Wake-Host Deployment](tailscale-wol.md) for pairing and client setup details.

@@ -1,0 +1,49 @@
+# PocketDesk Changelog
+
+Summary of notable releases from `v0.1.6` through `v0.1.26`.
+
+## v0.1.26
+- **macOS Monterey 12.7.6 Intel (`x86_64`) launch fix:** Added `<key>FLTEnableImpeller</key><false/>` to `client/macos/Runner/Info.plist` so macOS uses the Skia renderer instead of Impeller `MetalSDF` (which stalled on older Intel GPUs).
+- **Direct `.app` bundle naming:** `.github/workflows/release.yml` now packages `pocketdesk-client-macos.zip` directly as **`PocketDesk.app`** (instead of `pocketdesk_client.app`).
+- Verified all 15 universal (`x86_64`/`arm64`) Mach-O binaries in `PocketDesk.app` pass `scripts/verify-macos-minos.sh` (`minos <= 12.0`).
+
+## v0.1.25
+- **Repeated display wake reliability:** `wake_macos_display()` now releases the previous `IOPMAssertionDeclareUserActivity` ID (`LAST_WAKE_ASSERTION_ID`) before declaring a new one, posts a zero-delta HID mouse-move nudge (`CGEventPost`), and spawns `caffeinate -u -t 10`.
+- **Dark-screen virtual-display fallback on startup:** `MacOsCapturer::new()` boots directly into a `CGVirtualDisplay` (`1920x1080 @ 60Hz`) when Screen Recording is granted and `CGGetActiveDisplayList()` returns 0 displays (external HDMI/DP monitor fully dark/off), preventing fallback to `SyntheticCapturer`.
+- **Stale display ID & VD teardown guards:** Added `is_physical_asleep()`, periodic physical display re-probing when `physical_did == 0`, and honest wake status messages when waiting for monitor signal.
+- **`SyntheticCapturer` wake/sleep wiring:** On macOS, `SyntheticCapturer::wake_display()` and `sleep_display()` now invoke `macos_virtual_display` and report Screen Recording/monitor hints instead of returning a silent no-op.
+
+## v0.1.24
+- **App name polish across all platforms:**
+  - Client displayed as **`PocketDesk`** across macOS (`Info.plist`, `MainMenu.xib`, `MainFlutterWindow.swift`), iOS (`Info.plist`), Windows (`main.cpp`, `Runner.rc`), and Linux (`my_application.cc` + `g_set_application_name`).
+  - Host displayed consistently as **`PocketDesk Host`** across macOS menu bar/app menu/QR window (`tray_macos.rs`) and Windows tray/window/dialogs (`tray_win.rs`).
+  - Added `Cmd+R` (`Show Pairing QR Code…`) and `Cmd+Q` (`Quit PocketDesk Host`) shortcuts to the macOS host app menu bar and cleaned up `(:port)` header spacing.
+
+## v0.1.23
+- **Host and client version identification:**
+  - Synced `host/Cargo.toml` workspace version to match releases (`env!("CARGO_PKG_VERSION")`), enabled `pd-agent --version` / `-V`, and added `Host Version: v...` to `--setup-check`.
+  - Added backwards-compatible optional `host_version: Option<String>` (`#[serde(default, skip_serializing_if = "Option::is_none")]`) to `PairInfoResponse`, `AuthOk`, `HealthPong`, and `StatsReport`.
+  - Added pure-Dart `client/lib/core/config/app_version.dart` (no `package_info_plus` plugin, keeping macOS 12 compatibility) and surfaced `Client v...` / `Host v...` on the Home pill strip, PC cards, Host Details dialog, Settings sheet, Session Menu header, and Stats HUD.
+
+## v0.1.22
+- **Host Special Commands & wake banner:** Added `ControlMessage::WakeDisplay`, `SleepDisplay`, `SetKeepAwake { enabled }`, and `HostSpecialAck { command, ok, message }`.
+- Added macOS IOKit wake (`IOPMAssertionDeclareUserActivity` + `caffeinate -u -t 10`), `pmset displaysleepnow`, and `KeepAwakeGuard` (`PreventUserIdleDisplaySleep`).
+- Added top **Wake Screen** banner on virtual displays, top-chip sun icon button, and **HOST SPECIAL COMMANDS** section in the Session Menu.
+
+## v0.1.21
+- **macOS Monterey 12.x binary compatibility:** Pinned `path_provider_foundation` and `shared_preferences_foundation` `<2.6.0` in `client/pubspec.yaml` `dependency_overrides` to drop `objective_c.framework` (`minos 13.0`), and added `scripts/verify-macos-minos.sh`.
+- **Dark-screen `CGVirtualDisplay` capture:** Automatically spins up a private `CGVirtualDisplay` when a connected external HDMI/DP monitor enters display-sleep so remote capture continues while keeping the physical screen dark.
+
+## v0.1.18 – v0.1.20
+- **Lock-screen typing & CapsLock sync (`v0.1.19`–`v0.1.20`):** Real macOS virtual keycodes + Shift flags + dual-layer ASCII Unicode text segments + CapsLock sync fix for lock-screen password entry.
+- **Mobile resume recovery (`v0.1.18`):** Added `ControlMessage::RequestKeyframe`, `WidgetsBindingObserver`, and `PocketDeskSession.refreshOnResume()` to immediately recover video frames after unlocking/resuming Android/iOS.
+
+## v0.1.13 – v0.1.17
+- **macOS hardware MAC detection (`v0.1.17`):** Reads real hardware MAC addresses via `networksetup` when `ifconfig` redacts them.
+- **Virtual keyboard & host keymaps (`v0.1.16`):** Fixed Android virtual keyboard typing/Enter, host keymaps, and shared split-screen input.
+- **macOS upgrade/autostart canonicalization (`v0.1.15`):** Fixed LaunchAgent bundle lookup and capture recovery.
+- **Android Tailscale VPN detection (`v0.1.14`):** Dual-path concurrent LAN + Tailscale probing and live VPN status indicators.
+- **Zero-camera pairing (`v0.1.13`):** Added `PairInfoRequest` / `PairInfoResponse` and 6-digit Quick Code pairing for devices without cameras.
+
+## v0.1.6 – v0.1.12
+- Live WebRTC frame aspect-ratio locking (`v0.1.12`), desktop mouse hover/drag/right-click & macOS Keychain fallback (`v0.1.11`), macOS TCC permission probing/reset (`v0.1.10`), Windows cross-check CI (`v0.1.9`), reboot auto-start (`v0.1.8`), native macOS/Windows tray & menu bar UI (`v0.1.7`), and macOS cursor compositing + Retina 2× downscaling + RTCP PLI keyframes (`v0.1.6`).
