@@ -18,8 +18,14 @@ pub fn send_magic_packet(mac: &str, broadcast_ip: &str, port: u16) -> Result<()>
     let packet = build_magic_packet(mac)?;
     let socket = UdpSocket::bind("0.0.0.0:0")?;
     socket.set_broadcast(true)?;
-    let target: SocketAddr = format!("{broadcast_ip}:{port}").parse()?;
-    socket.send_to(&packet, target)?;
+    let primary: SocketAddr = format!("{broadcast_ip}:{port}").parse()?;
+    socket.send_to(&packet, primary)?;
+    // Also send to global broadcast if caller specified a directed subnet broadcast
+    // (helps when NIC/router quirks drop one form of UDP broadcast).
+    let global: SocketAddr = format!("255.255.255.255:{port}").parse()?;
+    if primary != global {
+        let _ = socket.send_to(&packet, global);
+    }
     Ok(())
 }
 

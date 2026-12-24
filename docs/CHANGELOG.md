@@ -1,6 +1,14 @@
 # PocketDesk Changelog
 
-Summary of notable releases from `v0.1.6` through `v0.1.26`.
+Summary of notable releases from `v0.1.6` through `v0.1.27`.
+
+## v0.1.27
+- **Multi-MAC & dual-broadcast Wake-on-LAN:**
+  - Client `wakeViaProxy()` and `wakeAndPollUntilOnline()` now send magic packets for **every** recorded MAC address (not just the first) and derive a directed subnet broadcast (e.g., `192.168.1.255`) from the host's LAN IP when `broadcastIp` is still the default `255.255.255.255`.
+  - Host `pd-system/src/wol.rs` broadcasts to both `<broadcast_ip>:9` and `255.255.255.255:9`.
+  - Host `pd-signaling` now logs every `WakeRequest` dispatch/failure/rejection (visible in the Home Assistant Add-on Log tab).
+- **Client & Server Log Viewing:** Added pure-Dart `AppLogger` + **Logs & Diagnostics** sheet (`Settings → Logs & Diagnostics` and `Session Menu → View Client Logs & Diagnostics`), plus `scripts/view-logs.sh` for macOS, Linux, and Home Assistant OS.
+- **Home Assistant OS Add-on (`ha-addon-wol-proxy/`):** Prebuilt native multi-arch Docker images (`aarch64` & `amd64`) published to `ghcr.io/swansong77/pocketdesk-wol-proxy-{arch}` via `.github/workflows/ha-addon-images.yml`.
 
 ## v0.1.26
 - **macOS Monterey 12.7.6 Intel (`x86_64`) launch fix:** Added `<key>FLTEnableImpeller</key><false/>` to `client/macos/Runner/Info.plist` so macOS uses the Skia renderer instead of Impeller `MetalSDF` (which stalled on older Intel GPUs).

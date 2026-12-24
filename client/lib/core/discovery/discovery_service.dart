@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:bonsoir/bonsoir.dart';
 
+import '../config/app_logger.dart';
 import '../protocol/identity_store.dart';
 import '../protocol/models.dart';
 import '../protocol/signaling_client.dart';
@@ -245,6 +246,25 @@ class DiscoveryService {
     }
   }
 
+  String _preferredBroadcastIp(PairedHost targetHost) {
+    final configured = targetHost.broadcastIp.trim();
+    if (configured.isNotEmpty && configured != '255.255.255.255') {
+      return configured;
+    }
+    for (final ep in targetHost.endpoints.lan) {
+      final (ip, _) = _splitEndpoint(ep, targetHost.signalingPort);
+      final parts = ip.split('.');
+      if (parts.length == 4 &&
+          parts.every((p) {
+            final n = int.tryParse(p);
+            return n != null && n >= 0 && n <= 255;
+          })) {
+        return '${parts[0]}.${parts[1]}.${parts[2]}.255';
+      }
+    }
+    return '255.255.255.255';
+  }
+
   /// Sends a direct UDP Wake-on-LAN magic packet on the local LAN.
   Future<void> sendLanMagicPacket(String mac,
       {String broadcastIp = '255.255.255.255', int port = 9}) async {
@@ -263,10 +283,14 @@ class DiscoveryService {
     final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
     socket.broadcastEnabled = true;
     socket.send(packet, InternetAddress(broadcastIp), port);
+    if (broadcastIp != '255.255.255.255') {
+      socket.send(packet, InternetAddress('255.255.255.255'), port);
+    }
     socket.close();
   }
 
-  /// Sends a signed `WakeRequest` over Tailscale/LAN to a paired WoL proxy host.
+  /// Sends signed `WakeRequest`s over Tailscale/LAN to a paired WoL proxy host
+  /// for every recorded MAC address on the target PC.
   Future<String> wakeViaProxy({
     required PairedHost targetHost,
     required PairedHost proxyHost,
@@ -288,39 +312,55 @@ class DiscoveryService {
       throw StateError('Selected WoL proxy "${proxyHost.name}" is unreachable.');
     }
 
+    final broadcastIp = _preferredBroadcastIp(targetHost);
     final (ip, port) = _splitEndpoint(ep, proxyHost.signalingPort);
+    AppLogger.info(
+      'wake',
+      'Sending ${targetHost.macAddrs.length} WakeRequest(s) for ${targetHost.name} '
+          'via proxy ${proxyHost.name} ($ip:$port) bcast=$broadcastIp',
+    );
     final sigClient = await SignalingClient.connect(ip, port);
     try {
       await sigClient.authenticate(proxyHost, identity);
-      final ts = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-      final nonce = ClientIdentity.randomNonceB64(16);
-      final mac = targetHost.macAddrs.first;
-      final signature = await identity.signWolRequest(
-        targetHostId: targetHost.hostId,
-        targetMac: mac,
-        broadcastIp: targetHost.broadcastIp,
-        timestampSecs: ts,
-        nonceB64: nonce,
-      );
+      String lastMsg = 'Magic packet dispatched';
+      int sent = 0;
+      for (final rawMac in targetHost.macAddrs.toSet()) {
+        final ts = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        final nonce = ClientIdentity.randomNonceB64(16);
+        final signature = await identity.signWolRequest(
+          targetHostId: targetHost.hostId,
+          targetMac: rawMac,
+          broadcastIp: broadcastIp,
+          timestampSecs: ts,
+          nonceB64: nonce,
+        );
 
-      await sigClient.send({
-        'type': 'wake_request',
-        'v': protocolVersion,
-        'requester_id': identity.deviceId,
-        'target_host_id': targetHost.hostId,
-        'target_mac': mac,
-        'broadcast_ip': targetHost.broadcastIp,
-        'timestamp': ts,
-        'nonce': nonce,
-        'signature': signature,
-      });
+        await sigClient.send({
+          'type': 'wake_request',
+          'v': protocolVersion,
+          'requester_id': identity.deviceId,
+          'target_host_id': targetHost.hostId,
+          'target_mac': rawMac,
+          'broadcast_ip': broadcastIp,
+          'timestamp': ts,
+          'nonce': nonce,
+          'signature': signature,
+        });
 
-      final ack =
-          await sigClient.messages.first.timeout(const Duration(seconds: 5));
-      if (ack['type'] != 'wake_ack' || ack['dispatched'] != true) {
-        throw StateError('WoL proxy rejected wake: ${ack['message']}');
+        final ack =
+            await sigClient.messages.first.timeout(const Duration(seconds: 5));
+        if (ack['type'] != 'wake_ack' || ack['dispatched'] != true) {
+          AppLogger.warn(
+            'wake',
+            'Proxy rejected MAC $rawMac: ${ack['message']}',
+          );
+          throw StateError('WoL proxy rejected wake: ${ack['message']}');
+        }
+        sent += 1;
+        lastMsg = ack['message'] as String? ?? lastMsg;
       }
-      return ack['message'] as String? ?? 'Magic packet dispatched';
+      AppLogger.info('wake', 'Proxy dispatched $sent magic packet(s): $lastMsg');
+      return sent > 1 ? 'Dispatched $sent magic packets ($broadcastIp)' : lastMsg;
     } finally {
       await sigClient.close();
     }
@@ -338,6 +378,7 @@ class DiscoveryService {
     if (targetHost.macAddrs.isEmpty) {
       throw StateError('No MAC address stored for ${targetHost.name}.');
     }
+    final broadcastIp = _preferredBroadcastIp(targetHost);
     if (proxyHost != null) {
       await wakeViaProxy(
         targetHost: targetHost,
@@ -345,10 +386,13 @@ class DiscoveryService {
         identity: identity,
       );
     } else {
-      await sendLanMagicPacket(
-        targetHost.macAddrs.first,
-        broadcastIp: targetHost.broadcastIp,
+      AppLogger.info(
+        'wake',
+        'Sending direct LAN WoL for ${targetHost.macAddrs.length} MAC(s) to $broadcastIp',
       );
+      for (final mac in targetHost.macAddrs.toSet()) {
+        await sendLanMagicPacket(mac, broadcastIp: broadcastIp);
+      }
     }
 
     final deadline = DateTime.now().add(timeout);
@@ -356,9 +400,14 @@ class DiscoveryService {
       await Future<void>.delayed(pollInterval);
       final probe = await probeHost(targetHost);
       if (probe.status == HostStatus.online) {
+        AppLogger.info(
+          'wake',
+          '${targetHost.name} came online via ${probe.path.name} (${probe.activeEndpoint})',
+        );
         return probe;
       }
     }
+    AppLogger.warn('wake', '${targetHost.name} did not respond within ${timeout.inSeconds}s');
     return null;
   }
 

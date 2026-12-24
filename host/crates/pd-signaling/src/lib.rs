@@ -445,23 +445,51 @@ where
                         ) {
                             Ok(()) => {
                                 match send_magic_packet(&req.target_mac, &req.broadcast_ip, 9) {
-                                    Ok(()) => SignalingMessage::WakeAck {
-                                        dispatched: true,
-                                        target_mac: req.target_mac,
-                                        message: "Magic packet broadcast on local LAN".into(),
-                                    },
-                                    Err(e) => SignalingMessage::WakeAck {
-                                        dispatched: false,
-                                        target_mac: req.target_mac,
-                                        message: format!("WoL send failed: {e}"),
-                                    },
+                                    Ok(()) => {
+                                        tracing::info!(
+                                            "WoL dispatched for target={} mac={} bcast={} requested_by={}",
+                                            req.target_host_id,
+                                            req.target_mac,
+                                            req.broadcast_ip,
+                                            peer.name
+                                        );
+                                        let message = format!(
+                                            "Magic packet broadcast for {} to {}",
+                                            req.target_mac, req.broadcast_ip
+                                        );
+                                        SignalingMessage::WakeAck {
+                                            dispatched: true,
+                                            target_mac: req.target_mac,
+                                            message,
+                                        }
+                                    }
+                                    Err(e) => {
+                                        tracing::warn!(
+                                            "WoL send failed for mac={} bcast={}: {e}",
+                                            req.target_mac,
+                                            req.broadcast_ip
+                                        );
+                                        SignalingMessage::WakeAck {
+                                            dispatched: false,
+                                            target_mac: req.target_mac,
+                                            message: format!("WoL send failed: {e}"),
+                                        }
+                                    }
                                 }
                             }
-                            Err(e) => SignalingMessage::WakeAck {
-                                dispatched: false,
-                                target_mac: req.target_mac,
-                                message: format!("WoL rejected: {e}"),
-                            },
+                            Err(e) => {
+                                tracing::warn!(
+                                    "WoL rejected for target={} mac={} from {}: {e}",
+                                    req.target_host_id,
+                                    req.target_mac,
+                                    peer.name
+                                );
+                                SignalingMessage::WakeAck {
+                                    dispatched: false,
+                                    target_mac: req.target_mac,
+                                    message: format!("WoL rejected: {e}"),
+                                }
+                            }
                         };
                         write_msg(&mut wr, &ack).await?;
                     }

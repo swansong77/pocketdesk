@@ -1,5 +1,5 @@
 name: PocketDesk WoL Proxy
-version: "0.1.26"
+version: "0.1.27"
 slug: pocketdesk_wol_proxy
 description: Always-on Wake-on-LAN proxy so PocketDesk can wake sleeping desktops over Tailscale from anywhere.
 url: https://github.com/swansong77/pocketdesk/blob/main/docs/setup/home-assistant.md
