@@ -104,6 +104,49 @@ void main() {
     });
   });
 
+  group('Mouse wheel scroll vs zoom', () {
+    testWidgets(
+        'vertical mouse scroll forwards to host instead of zooming when scaleEnabled is false',
+        (tester) async {
+      final events = <Map<String, dynamic>>[];
+      final zoomCtrl = TransformationController();
+      final dispatcher = RemotePointerDispatcher();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: InteractiveViewer(
+              transformationController: zoomCtrl,
+              panEnabled: false,
+              scaleEnabled: false,
+              trackpadScrollCausesScale: false,
+              minScale: 1.0,
+              maxScale: 6.0,
+              child: Listener(
+                behavior: HitTestBehavior.opaque,
+                onPointerSignal: (s) =>
+                    dispatcher.handleSignal(s, emit: events.add),
+                child: const SizedBox(width: 400, height: 300),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final center = tester.getCenter(find.byType(SizedBox));
+      final testPointer = TestPointer(1, PointerDeviceKind.mouse);
+      await tester.sendEventToBinding(testPointer.hover(center));
+      await tester.sendEventToBinding(testPointer.scroll(const Offset(0, 120)));
+      await tester.pump();
+
+      expect(zoomCtrl.value.getMaxScaleOnAxis(), closeTo(1.0, 1e-6));
+      expect(events.length, 1);
+      expect(events.first['type'], 'scroll');
+      expect((events.first['dy'] as double), closeTo(-4.8, 1e-6));
+      zoomCtrl.dispose();
+    });
+  });
+
   group('PocketDeskHaptics', () {
     test('respects enabled flag without throwing in unit tests', () {
       TestWidgetsFlutterBinding.ensureInitialized();

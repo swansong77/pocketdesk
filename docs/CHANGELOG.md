@@ -1,6 +1,9 @@
 # PocketDesk Changelog
 
-Summary of notable releases from `v0.1.6` through `v0.1.27`.
+Summary of notable releases from `v0.1.6` through `v0.1.28`.
+
+## v0.1.28
+- **Mouse wheel vertical scroll fix:** Vertical mouse wheel scrolls in `SessionScreen` now scroll the host window instead of zooming the client viewport (`InteractiveViewer` sets `scaleEnabled: _multiTouchActive` and `trackpadScrollCausesScale: false`, preserving 2-finger touchscreen pinch-to-zoom and Zoom Slider control).
 
 ## v0.1.27
 - **Multi-MAC & dual-broadcast Wake-on-LAN:**

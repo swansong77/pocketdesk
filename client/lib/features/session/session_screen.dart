@@ -92,6 +92,7 @@ class _SessionScreenState extends State<SessionScreen>
   final IdentityStore _identityStore = IdentityStore();
 
   final Set<int> _twoFingerHoldPointers = {};
+  bool _multiTouchActive = false;
   Timer? _twoFingerLongPressTimer;
   Timer? _waitingForFrameTimer;
   bool _showWaitingForDisplay = false;
@@ -1174,6 +1175,10 @@ class _SessionScreenState extends State<SessionScreen>
                         transformationController: _zoomController,
                         panEnabled: _currentZoom > 1.02 &&
                             !_pointerDispatcher.hasPressedMouseButton,
+                        // Only allow pinch-to-zoom when 2+ touch pointers are down so
+                        // desktop/Bluetooth mouse wheel scrolls always forward to the host.
+                        scaleEnabled: _multiTouchActive,
+                        trackpadScrollCausesScale: false,
                         minScale: 1.0,
                         maxScale: 6.0,
                         child: Padding(
@@ -1208,6 +1213,11 @@ class _SessionScreenState extends State<SessionScreen>
                                       _keyboardFocus.requestFocus();
                                     }
                                     _twoFingerHoldPointers.add(e.pointer);
+                                    if (e.kind == PointerDeviceKind.touch &&
+                                        _twoFingerHoldPointers.length >= 2 &&
+                                        !_multiTouchActive) {
+                                      setState(() => _multiTouchActive = true);
+                                    }
                                     if (_twoFingerHoldPointers.length == 2) {
                                       _twoFingerLongPressTimer?.cancel();
                                       _twoFingerLongPressTimer = Timer(
@@ -1253,6 +1263,10 @@ class _SessionScreenState extends State<SessionScreen>
                                   },
                                   onPointerUp: (e) {
                                     _twoFingerHoldPointers.remove(e.pointer);
+                                    if (_multiTouchActive &&
+                                        _twoFingerHoldPointers.length < 2) {
+                                      setState(() => _multiTouchActive = false);
+                                    }
                                     _twoFingerLongPressTimer?.cancel();
                                     _pointerDispatcher.handleUp(
                                       e,
@@ -1263,6 +1277,10 @@ class _SessionScreenState extends State<SessionScreen>
                                   },
                                   onPointerCancel: (e) {
                                     _twoFingerHoldPointers.remove(e.pointer);
+                                    if (_multiTouchActive &&
+                                        _twoFingerHoldPointers.length < 2) {
+                                      setState(() => _multiTouchActive = false);
+                                    }
                                     _twoFingerLongPressTimer?.cancel();
                                     _pointerDispatcher.handleCancel(
                                       e,
