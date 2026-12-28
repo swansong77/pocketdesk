@@ -22,7 +22,7 @@ PocketDesk is designed around a **zero-trust network, pinned-device identity** a
 | **iOS** | iOS Keychain (`flutter_secure_storage`) | App sandboxed Keychain / secure preferences |
 | **Android** | Android Keystore (`EncryptedSharedPreferences`) | `flutter_secure_storage` |
 | **Windows / macOS / Linux Client** | OS Credential Store (`flutter_secure_storage`: Credential Manager / Keychain / libsecret) | `flutter_secure_storage` |
-| **Host (`pd-agent`)** | Local config directory (`PeerStore::default_data_dir()`) with `identity.json` / `peers.json` (and optional OS user account ACLs / `0600` file permissions on Unix) | `peers.json` (UUID, display name, base64 Ed25519 pubkey) |
+| **Host (`pd-agent`)** | Local config directory (`PeerStore::default_data_dir()`, `0700` on Unix) with `identity.json` / `peers.json` written atomically with owner-only `0600` permissions on Unix | `peers.json` (UUID, display name, base64 Ed25519 pubkey) |
 
 ### Revoking a Device
 On the host PC:
@@ -47,3 +47,10 @@ PocketDesk supports an optional convenience feature to unlock a host PC remotely
 2. **Local Gate (`local_auth`):** Clicking **Biometric Unlock** prompts iOS Face ID / Touch ID or Android BiometricPrompt before `IdentityStore.readHostUnlockPassword()` unlocks the credential.
 3. **End-to-End Encrypted Delivery:** The unlocked password is sent **only** over the already mutually-authenticated DTLS-SRTP WebRTC `control` DataChannel (`ControlMessage::BiometricUnlock`), typed into the host via `InputMessage::TextInput` semantics, and zeroed/never logged on disk by `pd-agent`.
 4. **Recommendation:** Only enable on personal devices protected by strong phone biometrics + PIN, and disable if you lend out your phone/tablet.
+
+## 5. Release Verification & Vulnerability Disclosure
+- Starting with `v0.1.29`, every GitHub Release ships a **`SHA256SUMS.txt`** manifest covering all published binaries. Verify downloads before running:
+  ```bash
+  shasum -a 256 -c SHA256SUMS.txt --ignore-missing   # macOS / Linux
+  ```
+- Report security issues privately according to [`SECURITY.md`](../SECURITY.md) rather than opening public GitHub issues.

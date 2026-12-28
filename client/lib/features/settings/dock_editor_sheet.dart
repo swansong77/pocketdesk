@@ -334,9 +334,8 @@ class _DockEditorSheetState extends State<DockEditorSheet>
                     Expanded(
                       child: ReorderableListView.builder(
                         itemCount: prof.items.length,
-                        onReorder: (oldIdx, newIdx) {
+                        onReorderItem: (oldIdx, newIdx) {
                           final items = List<DockItem>.from(prof.items);
-                          if (newIdx > oldIdx) newIdx -= 1;
                           final moved = items.removeAt(oldIdx);
                           items.insert(newIdx, moved);
                           _updateEditingProfile(prof.copyWith(items: items));
@@ -529,10 +528,9 @@ class _DockEditorSheetState extends State<DockEditorSheet>
                     Expanded(
                       child: ReorderableListView.builder(
                         itemCount: lb.priorityOrder.length,
-                        onReorder: (oldIdx, newIdx) {
+                        onReorderItem: (oldIdx, newIdx) {
                           final order =
                               List<PanelType>.from(lb.priorityOrder);
-                          if (newIdx > oldIdx) newIdx -= 1;
                           final item = order.removeAt(oldIdx);
                           order.insert(newIdx, item);
                           _commit(DockLayoutBundle(

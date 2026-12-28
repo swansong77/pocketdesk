@@ -209,7 +209,7 @@ void main() {
                 top: solution.videoRect.top,
                 width: solution.videoRect.width,
                 height: solution.videoRect.height,
-                child: _SimulatedDesktopFrame(
+                child: const _SimulatedDesktopFrame(
                   label: 'Workstation-Win · 2560×1440',
                   sub: 'VS Code — main.rs',
                   active: true,
@@ -631,13 +631,13 @@ Widget _splitPaneMock(SplitPaneTarget pane, bool focused) {
             ),
           ),
         ),
-        Positioned(
+        const Positioned(
           top: 8,
           right: 8,
           child: GlassSurface(
             radius: 999,
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-            child: const Row(
+            padding: EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(Icons.swap_horiz_rounded, size: 13, color: Colors.white70),

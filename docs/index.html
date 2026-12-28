@@ -461,12 +461,13 @@
         </div>
 
         <div id="os-proxy" class="tab-panel">
-          <p>Want to wake a sleeping wired desktop while away from home over Tailscale? Install Tailscale + an always-on WoL Proxy on any Mac/Linux/Raspberry Pi staying on your home LAN:</p>
+          <p>Want to wake a sleeping wired desktop while away from home over Tailscale? Deploy an always-on WoL Proxy on a Raspberry Pi, Linux mini PC, or Mac in one command:</p>
           <div class="code-wrap">
-            <code id="cmd-proxy">curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash -s -- --role proxy --service</code>
+            <code id="cmd-proxy">curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/deploy-wake-proxy.sh | bash -s -- --firewall</code>
             <button class="copy-btn" onclick="copyCmd('cmd-proxy', this)">Copy</button>
           </div>
-          <p>Then open <strong>⋯ → WoL Proxy &amp; Biometrics</strong> on your desktop card in PocketDesk and pick that proxy node.</p>
+          <p>Using <strong>Home Assistant OS (Raspberry Pi)</strong>? Add <code>https://github.com/swansong77/pocketdesk</code> in the Add-on Store and install <strong>PocketDesk WoL Proxy</strong> (prebuilt multi-arch images).</p>
+          <p>Then open <strong>⋯ → Settings → Wake-on-LAN Proxy</strong> on your desktop card in PocketDesk and pick that proxy node.</p>
         </div>
       </div>
     </section>
@@ -488,7 +489,7 @@
         <div class="dl-card">
           <div>
             <strong>iOS / iPadOS ($0)</strong>
-            <p style="margin:6px 0 4px; color:var(--muted); font-size:0.86rem;">Sideload via AltStore / SideStore / Sideloadly</p>
+            <p style="margin:6px 0 4px; color:var(--muted); font-size:0.86rem;">AltStore Classic (recommended) or SideStore + WireGuard</p>
             <span>pocketdesk-client-ios-unsigned.ipa</span>
           </div>
           <a class="btn" href="https://github.com/swansong77/pocketdesk/releases/latest">Download IPA</a>
@@ -504,7 +505,7 @@
         <div class="dl-card">
           <div>
             <strong>macOS Client</strong>
-            <p style="margin:6px 0 4px; color:var(--muted); font-size:0.86rem;">Apple Silicon universal desktop app</p>
+            <p style="margin:6px 0 4px; color:var(--muted); font-size:0.86rem;">macOS 12.0+ Monterey–current (Intel &amp; Apple Silicon, <code>PocketDesk.app</code>)</p>
             <span>pocketdesk-client-macos.zip</span>
           </div>
           <a class="btn" href="https://github.com/swansong77/pocketdesk/releases/latest">Download ZIP</a>
@@ -525,9 +526,9 @@
       <h2>Pair once, connect on LAN or Tailscale</h2>
       <div class="grid-3">
         <div class="card">
-          <span class="step-badge">1. Scan QR</span>
-          <h3>Ed25519 Device Pinning</h3>
-          <p>Tap <strong>Pair PC</strong> in PocketDesk and scan the terminal QR code (or tap <strong>Paste JSON</strong>). Keys are saved in Keychain / Android Keystore.</p>
+          <span class="step-badge">1. Pair Once</span>
+          <h3>QR, 6-Digit Code, or JSON</h3>
+          <p>Tap <strong>Pair PC</strong> in PocketDesk and scan the QR code, enter the zero-camera <strong>6-digit Quick Code</strong>, or tap <strong>Paste JSON</strong>. Ed25519 keys are stored in Keychain / Android Keystore.</p>
         </div>
         <div class="card">
           <span class="step-badge">2. Auto Discovery</span>
@@ -584,15 +585,26 @@
       </details>
       <details>
         <summary>How do I install on iOS without paying the $99/year Apple Developer fee?</summary>
-        <p>Download <code>pocketdesk-client-ios-unsigned.ipa</code> from GitHub Releases and sideload it using AltStore, SideStore, or Sideloadly with a free Apple ID (or build with Xcode directly from source).</p>
+        <p>Download <code>pocketdesk-client-ios-unsigned.ipa</code> (v0.1.29+ ships cleaned permissions &amp; stripped stale signatures) and sideload it using <strong>AltStore Classic</strong> (<code>scripts/deploy-altstore.sh</code> — zero VPN conflict with Tailscale) or <strong>SideStore 0.7.0-alpha + WireGuard</strong> (<code>scripts/deploy-sidestore.sh</code>). Note that <code>LocalDevVPN</code> and <code>StosVPN</code> were removed from the App Store.</p>
+      </details>
+      <details>
+        <summary>How do I check versions, logs, or verify download checksums?</summary>
+        <p>Both host and client show <code>vX.Y.Z</code> badges across the UI and CLI (<code>pd-agent --version</code>). Open <strong>Settings → Logs &amp; Diagnostics</strong> inside the client (or run <code>./scripts/view-logs.sh</code> on the host). Verify release files with <code>SHA256SUMS.txt</code> attached to every GitHub Release.</p>
+      </details>
+      <details>
+        <summary>Does PocketDesk wake a sleeping screen or dark external monitor?</summary>
+        <p>Yes. macOS hosts spin up a private <code>CGVirtualDisplay</code> when external HDMI/DP monitors sleep, and sessions include a <strong>Wake Screen</strong> banner, sun icon button, and <strong>Menu → Host Special Commands</strong> (Wake Display, Sleep Display, Keep Display Awake).</p>
       </details>
     </section>
 
     <footer>
-      <span>PocketDesk · Private Remote Desktop</span>
+      <span>PocketDesk · Private Remote Desktop · MIT License</span>
       <span>
         <a href="https://github.com/swansong77/pocketdesk/blob/main/docs/getting-started.md">Markdown Guide</a> ·
         <a href="https://github.com/swansong77/pocketdesk/blob/main/docs/security.md">Security Model</a> ·
+        <a href="https://github.com/swansong77/pocketdesk/blob/main/SECURITY.md">Security Policy</a> ·
+        <a href="https://github.com/swansong77/pocketdesk/blob/main/docs/CHANGELOG.md">Changelog</a> ·
+        <a href="https://github.com/swansong77/pocketdesk/blob/main/LICENSE">License</a> ·
         <a href="https://github.com/swansong77/pocketdesk/releases">Releases</a>
       </span>
     </footer>

@@ -1,6 +1,19 @@
 # PocketDesk Changelog
 
-Summary of notable releases from `v0.1.6` through `v0.1.28`.
+Summary of notable releases from `v0.1.6` through `v0.1.29`.
+
+## v0.1.29
+- **Commercial product polish & trust files:**
+  - Added root [`LICENSE`](../LICENSE) (MIT), [`SECURITY.md`](../SECURITY.md) (vulnerability reporting + checksum verification), [`CONTRIBUTING.md`](../CONTRIBUTING.md), and structured GitHub issue/PR templates (`.github/ISSUE_TEMPLATE/`, `PULL_REQUEST_TEMPLATE.md`).
+  - Added **About, Legal & Support** section to `AppSettingsSheet`: **Copy Diagnostics Summary**, **Privacy & Security Summary**, **Open-Source Licenses** (`showLicensePage`), and **Reset Local Preferences**.
+  - Replaced default Flutter template icons across **Android, iOS, macOS, and Windows** with the branded PocketDesk monitor + cursor icon (matching `host/crates/pd-agent/src/ui_assets.rs`, opaque RGB `1024×1024` for iOS).
+  - Removed template `TODO` comments in `client/android/app/build.gradle.kts` and cleared 16 non-SDK-breaking `flutter analyze` info diagnostics.
+- **Security hardening (`PeerStore`):** Enforced owner-only Unix permissions (`0700` directory, `0600` `identity.json` / `peers.json`) and atomic temp-file-then-rename writes in `host/crates/pd-system/src/store.rs` with unit tests.
+- **Unsigned iOS IPA packaging fix & release checksums:**
+  - Normalized permissions (`chmod -R a+rX`) and stripped stale ad-hoc `_CodeSignature` / `LC_CODE_SIGNATURE` from embedded frameworks (`App.framework`, `Flutter.framework`) in `.github/workflows/release.yml`, `.github/workflows/ios-unsigned-ipa.yml`, and `scripts/ios-unsigned-ipa.sh` so AltStore / AltServer / Sideloadly can re-sign cleanly.
+  - Added `SHA256SUMS.txt` generation and attachment to every GitHub Release.
+  - Added `scripts/deploy-altstore.sh` and `scripts/deploy-sidestore.sh` (updated for WireGuard + EMProxy after App Store removal of `LocalDevVPN`/`StosVPN`).
+- **Documentation overhaul:** Synced `README.md`, `docs/index.html`, `docs/getting-started.md`, `docs/setup/ios.md`, `docs/setup/tailscale-wol.md`, `docs/setup/home-assistant.md`, `docs/setup/macos.md`, `docs/security.md`, `docs/building-and-testing.md`, and `ha-addon-wol-proxy/DOCS.md` through `v0.1.29`.
 
 ## v0.1.28
 - **Mouse wheel vertical scroll fix:** Vertical mouse wheel scrolls in `SessionScreen` now scroll the host window instead of zooming the client viewport (`InteractiveViewer` sets `scaleEnabled: _multiTouchActive` and `trackpadScrollCausesScale: false`, preserving 2-finger touchscreen pinch-to-zoom and Zoom Slider control).

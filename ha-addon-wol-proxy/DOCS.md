@@ -18,6 +18,8 @@ Always-on Wake-on-LAN proxy running directly on your Home Assistant Raspberry Pi
 4. Because the Tailscale add-on runs in a separate container, open **`HomeAssistant-WoL-Proxy` → `⋯` → Settings** in PocketDesk and paste your Raspberry Pi's **Tailscale IP (`100.x.y.z`)**.
 5. On your target sleeping desktop's card (**`⋯` → Settings → Wake-on-LAN Proxy**), select **`HomeAssistant-WoL-Proxy`**.
 
-Identity keys and paired devices persist in `/data/.pocketdesk/` across restarts and upgrades.
+Identity keys and paired devices persist in `/data/.pocketdesk/` (`0700` dir / `0600` files in `v0.1.29+`) across restarts and upgrades.
+
+Every `WakeRequest` dispatch, failure, or rejection is logged directly in the **Log** tab (`v0.1.27+`).
 
 Full guide: https://github.com/swansong77/pocketdesk/blob/main/docs/setup/home-assistant.md

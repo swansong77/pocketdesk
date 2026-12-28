@@ -1,0 +1,50 @@
+name: Bug Report
+description: Report a crash, connection problem, input issue, or packaging bug
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! For security vulnerabilities, please use [SECURITY.md](https://github.com/swansong77/pocketdesk/blob/main/SECURITY.md) instead of a public issue.
+  - type: input
+    id: host_info
+    attributes:
+      label: Host OS & PocketDesk Host Version
+      description: Output of `pd-agent --version` and OS version (e.g., macOS 15.2 arm64, Windows 11 x64, Ubuntu 24.04)
+      placeholder: "pd-agent v0.1.29 · macOS 15.2 arm64"
+    validations:
+      required: true
+  - type: input
+    id: client_info
+    attributes:
+      label: Client OS & PocketDesk Client Version
+      description: Visible on Home pill strip / Settings (e.g., Android 15, iOS 18.2 via AltStore Classic, macOS 12.7.6 x86_64)
+      placeholder: "PocketDesk v0.1.29 · iOS 18.2 (AltStore Classic)"
+    validations:
+      required: true
+  - type: dropdown
+    id: path
+    attributes:
+      label: Connection Path
+      options:
+        - Home Wi-Fi / LAN
+        - Tailscale (off-LAN)
+        - Wake-on-LAN (Direct LAN)
+        - Wake-on-LAN (Proxy / Home Assistant Add-on)
+        - Install / Packaging / Sideloading
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened & how to reproduce
+      description: Clear steps, expected behavior, and actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs & Diagnostics
+      description: Paste from Settings -> Logs & Diagnostics -> Copy (or `./scripts/view-logs.sh` / HA Add-on Log tab). Remove any private keys or tokens.
+      render: text

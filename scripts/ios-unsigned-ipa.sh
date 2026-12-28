@@ -158,6 +158,23 @@ STAGE_DIR="$(mktemp -d)"
 
 mkdir -p "$STAGE_DIR/Payload"
 cp -R "$APP_BUNDLE" "$STAGE_DIR/Payload/Runner.app"
+chmod -R a+rX "$STAGE_DIR/Payload"
+find "$STAGE_DIR/Payload" -name "_CodeSignature" -exec rm -rf {} +
+for fw in "$STAGE_DIR/Payload/Runner.app/Frameworks"/*.framework; do
+  [[ -d "$fw" ]] || continue
+  fw_name="$(basename "$fw" .framework)"
+  if [[ -f "$fw/$fw_name" ]]; then
+    codesign --remove-signature "$fw/$fw_name" 2>/dev/null || true
+  fi
+done
+if [[ "$(find "$STAGE_DIR/Payload" ! -perm -o+r | wc -l | tr -d ' ')" -ne 0 ]]; then
+  echo "Error: Verification failed — unreadable files remain in Payload" >&2
+  exit 1
+fi
+if [[ "$(find "$STAGE_DIR/Payload" -name "_CodeSignature" | wc -l | tr -d ' ')" -ne 0 ]]; then
+  echo "Error: Verification failed — stale _CodeSignature remains in Payload" >&2
+  exit 1
+fi
 
 mkdir -p "$(dirname "$OUTPUT_IPA")"
 rm -f "$OUTPUT_IPA"
@@ -165,7 +182,7 @@ rm -f "$OUTPUT_IPA"
 echo "==> Packaging unsigned .ipa -> $OUTPUT_IPA..."
 (
   cd "$STAGE_DIR"
-  zip -qr "$OUTPUT_IPA" Payload
+  zip -qry "$OUTPUT_IPA" Payload
 )
 
 echo "==> Verifying .ipa archive contents..."

@@ -208,9 +208,21 @@ jobs:
         working-directory: client
         run: |
           flutter build ios --release --no-codesign --no-pub
-          mkdir -p ../dist/Payload
+          rm -rf ../dist && mkdir -p ../dist/Payload
           cp -R build/ios/iphoneos/Runner.app ../dist/Payload/Runner.app
-          (cd ../dist && zip -qr ../pocketdesk-client-ios-unsigned.ipa Payload)
+          # Normalize permissions (Flutter.framework ships 0700/0600 entries) and remove
+          # stale ad-hoc _CodeSignature metadata so AltStore/AltServer/Sideloadly can re-sign cleanly.
+          chmod -R a+rX ../dist/Payload
+          find ../dist/Payload -name "_CodeSignature" -exec rm -rf {} +
+          for fw in ../dist/Payload/Runner.app/Frameworks/*.framework; do
+            name="$(basename "$fw" .framework)"
+            if [ -f "$fw/$name" ]; then
+              codesign --remove-signature "$fw/$name" 2>/dev/null || true
+            fi
+          done
+          test "$(find ../dist/Payload ! -perm -o+r | wc -l | tr -d ' ')" -eq 0
+          test "$(find ../dist/Payload -name "_CodeSignature" | wc -l | tr -d ' ')" -eq 0
+          (cd ../dist && zip -qry ../pocketdesk-client-ios-unsigned.ipa Payload)
 
       - uses: actions/upload-artifact@v4
         with:
@@ -225,6 +237,13 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        working-directory: release-assets
+        run: |
+          rm -f SHA256SUMS.txt
+          LC_ALL=C sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

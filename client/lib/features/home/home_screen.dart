@@ -624,9 +624,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 const SizedBox(height: 14),
                 DropdownButtonFormField<String?>(
-                  value: proxyCandidates.any((c) => c.hostId == selectedProxyId)
-                      ? selectedProxyId
-                      : null,
+                  initialValue:
+                      proxyCandidates.any((c) => c.hostId == selectedProxyId)
+                          ? selectedProxyId
+                          : null,
                   decoration: const InputDecoration(
                     labelText: 'Wake-on-LAN Proxy (for Tailscale)',
                     border: OutlineInputBorder(),
@@ -951,10 +952,10 @@ class _HomeScreenState extends State<HomeScreen> {
                       style: TextStyle(color: Colors.white60, fontSize: 13),
                     ),
                     const SizedBox(height: 18),
-                    GlassSurface(
+                    const GlassSurface(
                       radius: 16,
-                      padding: const EdgeInsets.all(14),
-                      child: const Column(
+                      padding: EdgeInsets.all(14),
+                      child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text('1. Run pd-agent --serve --print-qr on your PC',

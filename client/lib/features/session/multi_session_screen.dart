@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../../app/theme.dart';

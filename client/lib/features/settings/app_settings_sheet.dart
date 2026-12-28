@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -119,11 +121,11 @@ class _AppSettingsSheetState extends State<AppSettingsSheet> {
                 ),
               ),
             ),
-            Row(
+            const Row(
               children: [
-                const Icon(Icons.tune_rounded, color: PocketDeskTheme.accent),
-                const SizedBox(width: 10),
-                const Expanded(
+                Icon(Icons.tune_rounded, color: PocketDeskTheme.accent),
+                SizedBox(width: 10),
+                Expanded(
                   child: Text(
                     'PocketDesk Preferences',
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
@@ -322,6 +324,122 @@ class _AppSettingsSheetState extends State<AppSettingsSheet> {
                 'All signaling, video, and input stay between your paired devices over LAN or Tailscale.',
                 style: TextStyle(fontSize: 12, color: Colors.white60),
               ),
+            ),
+            const Divider(height: 24),
+            const _SectionLabel('About, Legal & Support'),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.bug_report_outlined),
+              title: const Text('Copy Diagnostics Summary'),
+              subtitle: const Text(
+                'Version, platform, device ID & defaults for bug reports',
+              ),
+              trailing: const Icon(Icons.copy, size: 18),
+              onTap: () {
+                final summary = [
+                  'PocketDesk Client $kPocketDeskClientVersionLabel',
+                  'Platform: ${Platform.operatingSystem} (${Platform.operatingSystemVersion})',
+                  if (widget.clientIdentity != null)
+                    'Client ID: ${widget.clientIdentity!.deviceId}',
+                  'Default Input: ${_settings.defaultInputMode.name}',
+                  'Default Quality: ${_settings.qualityPreset.label}',
+                  'Biometric Gate: ${_settings.requireBiometricsOnOpen}',
+                ].join('\n');
+                Clipboard.setData(ClipboardData(text: summary));
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Copied diagnostics summary'),
+                  ),
+                );
+              },
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.privacy_tip_outlined),
+              title: const Text('Privacy & Security Summary'),
+              subtitle: const Text(
+                'MIT License · No accounts, relays, or telemetry',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => showDialog<void>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: const Text('Privacy & Security Summary'),
+                  content: const Text(
+                    'PocketDesk connects directly device-to-device using '
+                    'mutually pinned Ed25519 identities bound to TLS 1.3 and '
+                    'WebRTC DTLS-SRTP.\n\n'
+                    '• Zero vendor relays, cloud accounts, or telemetry\n'
+                    '• Keys stored in OS Keychain / Keystore / Credential Store\n'
+                    '• Host files protected with owner-only (0600) permissions\n'
+                    '• Revoke any device on the host with pd-agent --unpair <UUID>',
+                    style: TextStyle(fontSize: 13),
+                  ),
+                  actions: [
+                    FilledButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('Close'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.description_outlined),
+              title: const Text('Open-Source Licenses'),
+              subtitle: const Text('PocketDesk $kPocketDeskClientVersionLabel'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => showLicensePage(
+                context: context,
+                applicationName: 'PocketDesk',
+                applicationVersion: kPocketDeskClientVersionLabel,
+                applicationLegalese:
+                    'Copyright (c) 2026 PocketDesk / Hyun I Jang · MIT License',
+              ),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.restart_alt_rounded,
+                  color: PocketDeskTheme.warning),
+              title: const Text('Reset Local Preferences'),
+              subtitle: const Text(
+                'Restore defaults (keeps paired hosts & Ed25519 keys)',
+              ),
+              onTap: () async {
+                final messenger = ScaffoldMessenger.of(context);
+                final confirmed = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('Reset Local Preferences?'),
+                    content: const Text(
+                      'Input sensitivity, quality preset, audio mute, and '
+                      'biometric gate return to defaults. Your paired PCs and '
+                      'cryptographic keys are NOT deleted.',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('Cancel'),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: const Text('Reset'),
+                      ),
+                    ],
+                  ),
+                );
+                if (confirmed == true && mounted) {
+                  _update(
+                    const AppSettings(hasSeenGettingStarted: true),
+                  );
+                  messenger.showSnackBar(
+                    const SnackBar(
+                      content: Text('Preferences reset to defaults'),
+                    ),
+                  );
+                }
+              },
             ),
           ],
         ),

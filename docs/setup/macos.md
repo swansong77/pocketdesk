@@ -64,7 +64,7 @@ When an external HDMI/DP monitor enters display-sleep (or is disconnected/powere
 - **Keep Display Awake** holds an IOKit `PreventUserIdleDisplaySleep` assertion (`KeepAwakeGuard`) for the duration of the session.
 
 ## 5. Logs & Hardware MAC Notes
-- LaunchAgent logs live at `~/Library/Logs/PocketDesk/pocketdesk-host.{stdout,stderr}.log`. If `stdout.log` grows large over long WebRTC sessions, safely truncate it with `: > ~/Library/Logs/PocketDesk/pocketdesk-host.stdout.log`.
+- LaunchAgent logs live at `~/Library/Logs/PocketDesk/pocketdesk-host.{stdout,stderr}.log`. If `stdout.log` grows large over long WebRTC sessions, safely truncate it with `./scripts/view-logs.sh --clear` (or `: > ~/Library/Logs/PocketDesk/pocketdesk-host.stdout.log`).
 - If `pd-agent --setup-check` still shows `MAC Addresses: []`, pass your wired Ethernet MAC explicitly for Wake-on-LAN:
   ```bash
   pd-agent --serve --print-qr --mac AA:BB:CC:DD:EE:FF

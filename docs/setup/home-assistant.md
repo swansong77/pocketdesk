@@ -91,6 +91,7 @@ Reload YAML (or restart Home Assistant). You can trigger that button from HA das
 | Issue | Fix |
 |---|---|
 | Pair code expired after 5 minutes | Click **Restart** on the **PocketDesk WoL Proxy** add-on and grab the new code from the **Log** tab. |
+| GHCR image pull fails (unauthorized / denied) | Ensure `ghcr.io/swansong77/pocketdesk-wol-proxy-{aarch64,amd64}` package visibility is set to **Public** on GitHub Packages. |
 | Unreachable over Tailscale from 4G/5G | Confirm the **Tailscale** add-on is running on Home Assistant, `host_network: true` is active, and you entered the Pi's `100.x.y.z` IP under `HomeAssistant-WoL-Proxy → ⋯ → Settings → Host Tailscale IP`. |
-| Desktop doesn't wake even on LAN | Make sure the desktop is on **wired Ethernet**, enable **Wake on PCI-E / Magic Packet** in UEFI/BIOS, disable **ErP Ready (S4+S5)**, and disable **Windows Fast Startup**. |
+| Magic packets dispatched in log, PC stays asleep | Verify the Log tab shows `WoL dispatched for target=... mac=... bcast=...` (`v0.1.27+`). Make sure the desktop is on **built-in wired Ethernet** (USB Ethernet adapters often ignore WoL in sleep), enable **Wake on PCI-E / Magic Packet** in UEFI/BIOS, disable **ErP Ready (S4+S5)**, and disable **Windows Fast Startup**. |
 | Raspberry Pi 3 / low RAM slow compile | Build on another machine or allow swap while the add-on compiles `pd-agent` once; after installation, runtime RAM usage is tiny (~10–20 MB). |

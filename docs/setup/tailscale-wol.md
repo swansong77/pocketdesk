@@ -65,6 +65,8 @@ Add `https://github.com/swansong77/pocketdesk` in **Settings → Add-ons → Add
 4. **Tailscale ACLs:** Default personal tailnets work out of the box. Custom ACLs should permit TCP `47989` and UDP between your personal devices.
 
 ## 5. Wake-on-LAN Troubleshooting Checklist
+- **Multi-MAC & dual-broadcast behavior (`v0.1.27+`):** PocketDesk sends magic packets for **every** recorded MAC address and broadcasts to both `<subnet_broadcast>:9` (e.g., `192.168.1.255`) and `255.255.255.255:9`, logging every `WakeRequest` dispatch/rejection in `pd-signaling`.
+- **USB Ethernet adapters:** Many USB/Thunderbolt Ethernet dongles ignore Wake-on-LAN packets in macOS/Windows deep sleep. Use **built-in wired Ethernet** whenever available.
 - **Desktop never wakes even with `--test-wake`:** Verify wired Ethernet (Wi-Fi WoL rarely works from sleep/shutdown), enable **Wake on PCI-E / Magic Packet** in UEFI/BIOS, disable **ErP Ready (S4+S5)**, and disable **Windows Fast Startup**.
 - **Mac host shows `MAC Addresses: []`:** Update to `v0.1.17+` (reads hardware MACs via `networksetup`) or pass `--mac AA:BB:CC:DD:EE:FF` explicitly.
 - **Host is online, just dark/locked:** Use the in-session **sun icon** / **Wake Screen** button (`v0.1.22+` / repeated-wake fix in `v0.1.25+`). See [macOS Setup](macos.md#4-dark-screen-external-monitor-capture--display-wake-v0121v0125).

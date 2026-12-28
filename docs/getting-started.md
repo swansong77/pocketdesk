@@ -59,7 +59,7 @@ Download the latest release binaries from **[GitHub Releases](https://github.com
 | Platform | Package | Install Method |
 |---|---|---|
 | **Android** | `pocketdesk-client-android.apk` | Open the APK on your phone/tablet and allow installs from your browser/files app. |
-| **iOS / iPadOS (\$0)** | `pocketdesk-client-ios-unsigned.ipa` | Sideload with **AltStore**, **SideStore**, or **Sideloadly** using a free Apple ID ([iOS Setup Guide](setup/ios.md)). |
+| **iOS / iPadOS (\$0)** | `pocketdesk-client-ios-unsigned.ipa` | Sideload with **AltStore Classic** (`scripts/deploy-altstore.sh`, zero VPN conflict with Tailscale) or **SideStore `0.7.0-alpha` + WireGuard** (`scripts/deploy-sidestore.sh`) ([iOS Setup Guide](setup/ios.md)). |
 | **Windows Client** | `pocketdesk-client-windows-x86_64.zip` | Extract and launch `pocketdesk_client.exe`. |
 | **macOS Client** | `pocketdesk-client-macos.zip` | Extract and open **`PocketDesk.app`** (macOS 12.0+ Monterey–current, Intel & Apple Silicon). If downloaded via Safari, run `xattr -dr com.apple.quarantine /Applications/PocketDesk.app` (or right-click → **Open**). |
 | **Linux Client** | `pocketdesk-client-linux-x86_64.tar.gz` | Extract and run `./pocketdesk_client`. |
@@ -116,5 +116,8 @@ Download the latest release binaries from **[GitHub Releases](https://github.com
 | Cyan scanning bar appears instead of desktop | Host fell back to `SyntheticCapturer` because Screen Recording permission is missing/stale after upgrade, or run `v0.1.25+` if the monitor was fully off at startup. |
 | Display wake works once then stops | Update the host to **`v0.1.25+`** (releases prior IOKit wake assertions, sends a HID nudge, and keeps `CGVirtualDisplay` alive until the monitor returns). |
 | Checking host/client version mismatch | Run `pd-agent --version` / `--setup-check`, check the Host menu bar/tray header, or view **Client / Host version** on Home PC cards, Session Menu, and Stats HUD (`v0.1.23+`). |
+| iOS `"Unable to install Runner — its integrity could not be verified"` | Update to **`v0.1.29+`** (cleaned unsigned IPA permissions & signatures) and install via **AltStore Classic** (`Option` + Sideload `.ipa` or `+` inside AltStore) rather than opening the `.ipa` directly in Files/Safari. |
+| Mouse wheel zooms instead of scrolling host window | Update the client to **`v0.1.28+`** (`scaleEnabled` only turns on for 2-finger touch pinch). |
+| Verify release download integrity (`v0.1.29+`) | Download `SHA256SUMS.txt` from the release and run `shasum -a 256 -c SHA256SUMS.txt --ignore-missing` (macOS/Linux) or `Get-FileHash` (Windows). |
 | Cursor moves, clicks fail on macOS | Enable **Accessibility** and **Screen Recording** for `PocketDesk Host.app` (and your terminal app if launched interactively). |
 | Cannot wake desktop over 4G/5G | Enable Wake-on-LAN in BIOS + Ethernet adapter settings, and deploy an always-on WoL proxy using [`scripts/deploy-wake-proxy.sh`](../scripts/deploy-wake-proxy.sh). |

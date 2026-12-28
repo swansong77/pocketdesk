@@ -3,7 +3,6 @@ import 'dart:ui';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:pasteboard/pasteboard.dart';
@@ -240,7 +239,8 @@ class _SessionScreenState extends State<SessionScreen>
 
   void _setZoomScale(double nextScale) {
     final clamped = nextScale.clamp(1.0, 6.0);
-    _zoomController.value = Matrix4.identity()..scale(clamped);
+    _zoomController.value = Matrix4.identity()
+      ..scaleByDouble(clamped, clamped, clamped, 1.0);
   }
 
   void _resetZoomFit() {

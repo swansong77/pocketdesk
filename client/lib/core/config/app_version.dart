@@ -3,5 +3,5 @@
 /// Stored as a pure Dart constant (rather than via `package_info_plus`) so no
 /// extra native framework is pulled into macOS/iOS bundles (preserving macOS 12
 /// Monterey compatibility).
-const String kPocketDeskClientVersion = '0.1.28';
+const String kPocketDeskClientVersion = '0.1.29';
 const String kPocketDeskClientVersionLabel = 'v$kPocketDeskClientVersion';

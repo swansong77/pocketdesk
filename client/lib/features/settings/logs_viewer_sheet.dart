@@ -81,18 +81,17 @@ class _LogsViewerSheetState extends State<LogsViewerSheet> {
                 ),
               ),
             ),
-            Row(
+            const Row(
               children: [
-                const Icon(Icons.article_outlined,
-                    color: PocketDeskTheme.accent),
-                const SizedBox(width: 8),
-                const Expanded(
+                Icon(Icons.article_outlined, color: PocketDeskTheme.accent),
+                SizedBox(width: 8),
+                Expanded(
                   child: Text(
                     'Client Logs & Diagnostics',
                     style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
                   ),
                 ),
-                const StatusPill(
+                StatusPill(
                   label: kPocketDeskClientVersionLabel,
                   color: PocketDeskTheme.accent,
                 ),

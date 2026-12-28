@@ -34,9 +34,19 @@ jobs:
 
       - name: Package unsigned IPA
         run: |
-          mkdir -p dist/Payload
+          rm -rf dist && mkdir -p dist/Payload
           cp -R client/build/ios/iphoneos/Runner.app dist/Payload/Runner.app
-          (cd dist && zip -qr ../pocketdesk-client-ios-unsigned.ipa Payload)
+          chmod -R a+rX dist/Payload
+          find dist/Payload -name "_CodeSignature" -exec rm -rf {} +
+          for fw in dist/Payload/Runner.app/Frameworks/*.framework; do
+            name="$(basename "$fw" .framework)"
+            if [ -f "$fw/$name" ]; then
+              codesign --remove-signature "$fw/$name" 2>/dev/null || true
+            fi
+          done
+          test "$(find dist/Payload ! -perm -o+r | wc -l | tr -d ' ')" -eq 0
+          test "$(find dist/Payload -name "_CodeSignature" | wc -l | tr -d ' ')" -eq 0
+          (cd dist && zip -qry ../pocketdesk-client-ios-unsigned.ipa Payload)
 
       - name: Verify IPA contents
         run: |

@@ -157,13 +157,46 @@ Download the **`pocketdesk-client-ios-unsigned.ipa`** artifact from the workflow
 ```
 The packager builds `flutter build ios --release --no-codesign --no-pub`, wraps `client/build/ios/iphoneos/Runner.app` inside `Payload/Runner.app`, and verifies `Payload/Runner.app/Info.plist` and `Payload/Runner.app/Runner` inside the `.ipa`.
 
-### Sideloading with AltStore, SideStore, or Sideloadly
-1. Install **AltStore** / **SideStore** (recommended for wireless 7-day refreshes) or **Sideloadly** (macOS/Windows).
-2. Sign in to AltStore/SideStore/Sideloadly with your **free Apple ID**—the tool strips/replaces bundle metadata and signs `Payload/Runner.app` locally with your 7-day Personal Team certificate.
-3. Transfer and install `pocketdesk-client-ios-unsigned.ipa` onto your iPhone/iPad.
-4. Trust the certificate under **Settings → General → VPN & Device Management** (and enable **Developer Mode** on iOS 16+ if prompted).
-5. **7-day refresh:** Refresh PocketDesk inside AltStore/SideStore (or re-push via Sideloadly) at least once every 7 days so the app remains launchable without losing paired hosts stored in Keychain/preferences.
-6. The same free-Apple-ID limitations from [Path 1](#limitations) apply (3-app limit, no push notifications, and subnet-directed broadcast or Tailscale WoL proxy recommended instead of `255.255.255.255`).
+### Sideloading with AltStore Classic (Recommended) vs SideStore / Sideloadly
+
+> [!WARNING]
+> **`LocalDevVPN` and `StosVPN` were removed from the Apple App Store.**
+> - If you previously downloaded `LocalDevVPN`, you can still reinstall it from **App Store → Profile icon → Apps → Not on this iPhone**.
+> - Otherwise, use **AltStore Classic** (recommended when using Tailscale) or **SideStore `0.7.0-alpha` + official `WireGuard` app**.
+
+| Tool | Best For | Tailscale Compatibility | Refresh Requirement |
+|---|---|---|---|
+| **AltStore Classic** (`scripts/deploy-altstore.sh`) | Simplest setup & zero VPN juggling | **No VPN conflict** — Tailscale stays ON 24/7 | Home Wi-Fi with Mac running `AltServer` awake once every 7 days |
+| **SideStore `0.7.0-alpha` + WireGuard** (`scripts/deploy-sidestore.sh --sidestore-alpha`) | Traveling away from home >7 days | Shares iOS's single VPN slot — toggle via Shortcuts automation | Refreshes anywhere with internet (enable **EMProxy (WireGuard) Server** & export `.conf`) |
+| **Sideloadly** | Quick USB push from macOS/Windows | No VPN conflict | Re-push over USB/Wi-Fi every 7 days |
+
+#### Option 1: AltStore Classic (One-Stop Script on macOS)
+```bash
+# Local Mac (default: ~/Applications/AltStore)
+./scripts/deploy-altstore.sh --install-dir "$HOME/Applications/AltStore"
+
+# Or deploy remotely over SSH / Tailscale
+./scripts/deploy-altstore.sh --host user@my-mac.tailnet.ts.net --install-dir /Volumes/MyDrive/AltStore
+```
+1. Launch `AltServer.app` (no Mail plug-in needed on macOS 14+).
+2. Connect your iPhone/iPad via USB, tap **Trust**, and enable **Finder → Show this iPhone when on Wi-Fi**.
+3. Menu bar **AltServer** icon → **Install AltStore → `<your device>`** (free Apple ID + 2FA).
+4. Trust the certificate under **Settings → General → VPN & Device Management** and enable **Developer Mode** (iOS 16+).
+5. Install PocketDesk via **Option (`⌥`) + AltServer menu bar icon → Sideload `.ipa`…** (or AirDrop `pocketdesk-client-ios-unsigned.ipa` into Files and add via **AltStore → My Apps → `+`**).
+
+#### Option 2: SideStore `0.7.0-alpha` + Official WireGuard App
+```bash
+./scripts/deploy-sidestore.sh --install-dir "$HOME/Applications/SideStore" --sidestore-alpha
+```
+1. Install the free **WireGuard** app from the App Store.
+2. Run `iloader.app` with your iPhone/iPad plugged in via USB → **Install SideStore** (creates the pairing file automatically), then sideload `ipa/pocketdesk-client-ios-unsigned.ipa`.
+3. In **SideStore → Settings → User Customizations**, toggle **EMProxy (WireGuard) Server** ON, tap **Export WireGuard Config**, and import the `.conf` into **WireGuard**.
+4. To coexist with **Tailscale**, create an **iOS Shortcuts** automation (every 3 days or on charger, *Run Immediately*): Disconnect **Tailscale** → Connect **WireGuard (SideStore)** → Wait 5–10s → **SideStore Refresh All Apps** → Wait 30–60s → Connect **Tailscale**.
+
+#### Unsigned `.ipa` Packaging Fix (`v0.1.29+`)
+Starting with `v0.1.29`, `release.yml`, `ios-unsigned-ipa.yml`, and `scripts/ios-unsigned-ipa.sh` normalize permissions (`chmod -R a+rX`, fixing `Flutter.framework`'s `0700`/`0600` entries) and strip stale ad-hoc `_CodeSignature` / `LC_CODE_SIGNATURE` metadata from `App.framework` and `Flutter.framework` so sideloaders never fail with *"Unable to install Runner — its integrity could not be verified"*. Never open an unsigned `.ipa` directly from Files or Safari — it must be signed by AltServer, AltStore, SideStore, or Sideloadly.
+
+All free-Apple-ID limits from [Path 1](#limitations) apply (7-day expiry, 3 active apps max including the store app itself, 10 App IDs per 7 days, and subnet-directed broadcast or Tailscale WoL proxy recommended instead of `255.255.255.255`).
 
 ---
 

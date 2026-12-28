@@ -95,13 +95,23 @@ flutter config --no-enable-swift-package-manager
 ./scripts/ios-sim-x86.sh
 ./scripts/ios-sim-x86.sh --build-only
 
-# 4. Build unsigned .ipa for AltStore / SideStore / Sideloadly (also runs in .github/workflows/ios-unsigned-ipa.yml)
+# 4. Build cleaned unsigned .ipa for AltStore Classic / SideStore / Sideloadly (also runs in .github/workflows/ios-unsigned-ipa.yml)
+# Normalizes permissions (chmod -R a+rX) and strips stale ad-hoc _CodeSignature / LC_CODE_SIGNATURE from embedded frameworks.
 ./scripts/ios-unsigned-ipa.sh   # outputs client/build/ios/pocketdesk-client-ios-unsigned.ipa
 
-# 5. Unified installer wrappers (runs analyze + tests first unless --skip-tests is passed)
+# 5. One-stop iOS sideload host helpers (macOS / Linux)
+./scripts/deploy-altstore.sh --install-dir "$HOME/Applications/AltStore"   # macOS, zero VPN conflict with Tailscale
+./scripts/deploy-sidestore.sh --install-dir "$HOME/Applications/SideStore" --sidestore-alpha
+
+# 6. Unified installer wrappers (runs analyze + tests first unless --skip-tests is passed)
 ./scripts/install-client.sh --ios
 ./scripts/install-client.sh --ios-ipa
 ```
 
-## 3. UI Visual Snapshots (Golden Tests)
+## 3. Release Artifacts, Checksums & Container Images
+- `.github/workflows/release.yml` builds all 8 platform artifacts and attaches **`SHA256SUMS.txt`** (`v0.1.29+`).
+- `.github/workflows/ha-addon-images.yml` builds and publishes native multi-arch Home Assistant add-on images (`aarch64`, `amd64`) to `ghcr.io/swansong77/pocketdesk-wol-proxy-{arch}`.
+- Inspect host logs anytime with `./scripts/view-logs.sh` (`-f`, `--errors`, `--clear`).
+
+## 4. UI Visual Snapshots (Golden Tests)
 `client/test/widget_ui_preview_test.dart` renders dark translucent `HomeScreen`, portrait phone `SessionScreen` (showing top-aligned video + bottom trackpad/scroll strip/dock), landscape/foldable split views, and tablet `2×2` split-screen grids headlessly via `flutter test`, saving PNG goldens under `client/test/goldens/`.
