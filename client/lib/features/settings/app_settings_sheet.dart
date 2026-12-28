@@ -395,7 +395,7 @@ class _AppSettingsSheetState extends State<AppSettingsSheet> {
                 applicationName: 'PocketDesk',
                 applicationVersion: kPocketDeskClientVersionLabel,
                 applicationLegalese:
-                    'Copyright (c) 2026 PocketDesk / Hyun I Jang · MIT License',
+                    'Copyright (c) 2026 PocketDesk Contributors · MIT License',
               ),
             ),
             ListTile(

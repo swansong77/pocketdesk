@@ -2,7 +2,7 @@
 
 Private, zero-backend, cross-platform remote desktop for your own PCs across **home LAN** and **Tailscale**.
 
-**[Getting Started Guide](docs/getting-started.md)** · **[Latest Downloads](https://github.com/swansong77/pocketdesk/releases/latest)**
+**[Product Website](https://swansong77.github.io/pocketdesk-website/)** · **[Getting Started Guide](docs/getting-started.md)** · **[Latest Downloads](https://github.com/swansong77/pocketdesk/releases/latest)**
 
 - **Zero third-party relays, vendor servers, accounts, or telemetry** — every byte flows directly device-to-device.
 - **Mutual Ed25519 device authentication** pinned via one-time QR pairing or **6-digit Quick Code** (zero-camera devices), even inside your Tailscale tailnet.
@@ -84,7 +84,7 @@ Or non-interactively:
 curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash
 
 # Non-interactive examples (including custom external-drive install location):
-curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash -s -- --role both --install-dir /Volumes/SamsungT7/Applications/PocketDesk --yes
+curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash -s -- --role both --install-dir /Volumes/MyDrive/Applications/PocketDesk --yes
 curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/deploy-wake-proxy.sh | bash -s -- --firewall
 curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash -s -- --role client --android --ios --yes
 curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash -s -- --doctor

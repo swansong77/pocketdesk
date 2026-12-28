@@ -34,7 +34,7 @@ curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/
 ```
 Or specify a custom install directory (for example an external drive or user folder without `sudo`), plus `--role host`, `--role client`, `--role both`, `--role proxy --service`, or `--doctor`:
 ```bash
-curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash -s -- --role both --install-dir /Volumes/SamsungT7/Applications/PocketDesk --yes
+curl -fsSL https://raw.githubusercontent.com/swansong77/pocketdesk/main/scripts/setup.sh | bash -s -- --role both --install-dir /Volumes/MyDrive/Applications/PocketDesk --yes
 pd-agent --setup-check --serve --print-qr
 ```
 - `setup.sh` ensures Tailscale is installed/linked (`tailscale` CLI in `PATH`), checks sign-in (`tailscale up`), and can install `/Applications/PocketDesk.app` cleanly.

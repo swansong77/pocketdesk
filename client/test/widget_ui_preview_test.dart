@@ -155,7 +155,7 @@ void main() {
               const SizedBox(height: 12),
               HostDeviceCard(
                 name: 'Mac-Studio',
-                subtitle: '100.73.249.98',
+                subtitle: '100.64.0.10',
                 status: HostStatus.offline,
                 path: ConnectionPath.tailscale,
                 hasWolProxy: false,

@@ -49,9 +49,9 @@ cargo run -p pd-agent -- --setup-check --print-qr
 ### Environment Variables (macOS Apple Silicon + External Storage Example)
 If building on a Mac where Xcode or SDKs live on an external volume (or when `xcode-select -p` points to `/Library/Developer/CommandLineTools`):
 ```bash
-export ANDROID_HOME=/Volumes/SamsungT7/Applications/android-sdk
+export ANDROID_HOME=/Volumes/MyDrive/Applications/android-sdk
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
-export DEVELOPER_DIR=/Volumes/SamsungT7/Applications/Xcode.app/Contents/Developer
+export DEVELOPER_DIR=/Volumes/MyDrive/Applications/Xcode.app/Contents/Developer
 ```
 
 ### Commands

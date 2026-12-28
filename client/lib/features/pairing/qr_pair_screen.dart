@@ -434,7 +434,7 @@ class _QrPairScreenState extends State<QrPairScreen> {
                     controller: _hostCtrl,
                     decoration: const InputDecoration(
                       labelText: 'Host Address (LAN IP, Tailscale IP, or MagicDNS)',
-                      hintText: 'e.g. 192.168.1.11 or mac.tailnet.ts.net',
+                      hintText: 'e.g. 192.168.1.42 or mac.tailnet.ts.net',
                       border: OutlineInputBorder(),
                       prefixIcon: Icon(Icons.computer_rounded),
                     ),

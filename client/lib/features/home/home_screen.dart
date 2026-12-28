@@ -609,7 +609,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   controller: tsIpCtrl,
                   decoration: const InputDecoration(
                     labelText: 'Host Tailscale IP',
-                    hintText: 'e.g. 100.73.249.98',
+                    hintText: 'e.g. 100.64.0.10',
                     border: OutlineInputBorder(),
                   ),
                 ),

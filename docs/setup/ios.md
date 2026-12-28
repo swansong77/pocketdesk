@@ -17,9 +17,9 @@ There are **three $0 ways** to build, test, and install the iOS client (`client/
 - **macOS & Xcode:** macOS with full Xcode 15+ installed (tested with Xcode `27.3` / `iPhoneOS27.3.sdk` and `iPhoneSimulator27.3.sdk`).
   - **External Xcode / `CommandLineTools` Note:** If `xcode-select -p` points to `/Library/Developer/CommandLineTools` (for example, when Xcode is installed on an external SSD rather than `/Applications/Xcode.app`), set `DEVELOPER_DIR` before running Xcode, CocoaPods, or Flutter iOS commands:
     ```bash
-    export DEVELOPER_DIR=/Volumes/SamsungT7/Applications/Xcode.app/Contents/Developer
+    export DEVELOPER_DIR=/Volumes/MyDrive/Applications/Xcode.app/Contents/Developer
     ```
-    All helper scripts (`./scripts/install-client.sh`, `./scripts/ios-sim-x86.sh`, `./scripts/ios-unsigned-ipa.sh`) automatically fall back to `/Volumes/SamsungT7/Applications/Xcode.app/Contents/Developer` when `xcode-select -p` points to Command Line Tools or is unset.
+    All helper scripts (`./scripts/install-client.sh`, `./scripts/ios-sim-x86.sh`, `./scripts/ios-unsigned-ipa.sh`) automatically check common external Xcode paths when `xcode-select -p` points to Command Line Tools or is unset.
 - **Flutter SDK:** Flutter `3.24+` (tested with `3.50.3` / Dart `3.14.3`). Disable Swift Package Manager for mixed CocoaPods + SwiftPM plugins cleanly:
   ```bash
   flutter config --no-enable-swift-package-manager

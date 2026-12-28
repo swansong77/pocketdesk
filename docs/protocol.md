@@ -34,7 +34,7 @@ Devices without a camera can query host identity metadata before submitting a 6-
   "ed25519_pub": "<base64-32-bytes>",
   "endpoints": {
     "lan": ["192.168.1.42:47989"],
-    "tailscale_ip": "100.84.12.9",
+    "tailscale_ip": "100.64.0.9",
     "magic_dns": "workstation-win.tailnet.ts.net"
   },
   "mac_addrs": ["AA:BB:CC:DD:EE:FF"],
