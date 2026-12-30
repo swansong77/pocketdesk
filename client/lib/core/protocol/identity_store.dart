@@ -9,6 +9,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
+import '../config/app_logger.dart';
 import 'models.dart';
 
 /// Stores the client's Ed25519 identity in Android Keystore / iOS Keychain / OS Credential Store,
@@ -20,10 +21,14 @@ class IdentityStore {
   final FlutterSecureStorage _storage;
   final Ed25519 _ed25519 = Ed25519();
   final Map<String, String> _memoryFallback = {};
+  final File? _fallbackFileOverride;
   bool _preferFallback = false;
 
-  IdentityStore({FlutterSecureStorage? storage})
-      : _storage = storage ??
+  IdentityStore({
+    FlutterSecureStorage? storage,
+    File? fallbackFileOverride,
+    bool preferFallback = false,
+  })  : _storage = storage ??
             const FlutterSecureStorage(
               aOptions: AndroidOptions(encryptedSharedPreferences: true),
               iOptions: IOSOptions(
@@ -32,16 +37,35 @@ class IdentityStore {
               mOptions: MacOsOptions(
                 useDataProtectionKeyChain: false,
               ),
-            );
+            ),
+        _fallbackFileOverride = fallbackFileOverride,
+        _preferFallback = preferFallback;
 
   Future<File?> _fallbackFile() async {
+    if (_fallbackFileOverride != null) {
+      final parent = _fallbackFileOverride.parent;
+      if (!await parent.exists()) {
+        await parent.create(recursive: true);
+      }
+      return _fallbackFileOverride;
+    }
     try {
       final dir = await getApplicationSupportDirectory();
       if (!await dir.exists()) {
         await dir.create(recursive: true);
       }
-      return File('${dir.path}${Platform.pathSeparator}pocketdesk_keystore_v1.json');
-    } catch (_) {
+      if (!Platform.isWindows) {
+        try {
+          await Process.run('chmod', ['700', dir.path]);
+        } catch (e) {
+          AppLogger.warn('keystore', 'Could not chmod 700 ${dir.path}: $e');
+        }
+      }
+      return File(
+        '${dir.path}${Platform.pathSeparator}pocketdesk_keystore_v1.json',
+      );
+    } catch (e) {
+      AppLogger.warn('keystore', 'Could not resolve fallback keystore dir: $e');
       return null;
     }
   }
@@ -54,7 +78,16 @@ class IdentityStore {
         if (decoded is Map) {
           return decoded.map((k, v) => MapEntry('$k', '$v'));
         }
-      } catch (_) {}
+        AppLogger.warn('keystore', 'Fallback keystore root was not a JSON object');
+      } catch (e) {
+        AppLogger.warn('keystore', 'Corrupt fallback keystore JSON: $e');
+        try {
+          final ts = DateTime.now().millisecondsSinceEpoch;
+          await file.rename('${file.path}.corrupt.$ts');
+        } catch (backupErr) {
+          AppLogger.warn('keystore', 'Could not back up corrupt keystore: $backupErr');
+        }
+      }
     }
     return Map<String, String>.from(_memoryFallback);
   }
@@ -65,11 +98,28 @@ class IdentityStore {
       ..addAll(map);
     final file = await _fallbackFile();
     if (file == null) return;
-    await file.writeAsString(jsonEncode(map), flush: true);
-    if (!Platform.isWindows) {
+    final tmp = File(
+      '${file.path}.tmp.$pid.${DateTime.now().microsecondsSinceEpoch}',
+    );
+    try {
+      await tmp.writeAsString('', flush: false);
+      if (!Platform.isWindows) {
+        try {
+          await Process.run('chmod', ['600', tmp.path]);
+        } catch (e) {
+          AppLogger.warn('keystore', 'Could not chmod 600 temp keystore: $e');
+        }
+      }
+      await tmp.writeAsString(jsonEncode(map), flush: true);
+      await tmp.rename(file.path);
+    } catch (e) {
+      AppLogger.error('keystore', 'Atomic fallback keystore write failed: $e');
       try {
-        await Process.run('chmod', ['600', file.path]);
-      } catch (_) {}
+        if (await tmp.exists()) await tmp.delete();
+      } catch (_) {
+        // Temp cleanup is best-effort after a failed write.
+      }
+      rethrow;
     }
   }
 

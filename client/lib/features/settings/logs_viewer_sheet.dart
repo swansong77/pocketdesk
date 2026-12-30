@@ -126,12 +126,33 @@ class _LogsViewerSheetState extends State<LogsViewerSheet> {
                         text: AppLogger.formatAll(minLevel: _minLevel)));
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Copied logs to clipboard')),
+                        const SnackBar(
+                          content: Text('Copied logs to clipboard'),
+                        ),
                       );
                     }
                   },
                   icon: const Icon(Icons.copy, size: 16),
                   label: const Text('Copy'),
+                ),
+                TextButton.icon(
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(
+                      text: AppLogger.formatAll(
+                        minLevel: _minLevel,
+                        redact: true,
+                      ),
+                    ));
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Copied redacted logs (safe to share)'),
+                        ),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.shield_outlined, size: 16),
+                  label: const Text('Copy Safe'),
                 ),
                 TextButton.icon(
                   onPressed: AppLogger.clear,

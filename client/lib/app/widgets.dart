@@ -290,6 +290,7 @@ class HostDeviceCard extends StatelessWidget {
                         overflowMenu!
                       else
                         IconButton(
+                          tooltip: 'Host options',
                           visualDensity: VisualDensity.compact,
                           padding: EdgeInsets.zero,
                           constraints:

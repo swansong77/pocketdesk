@@ -302,3 +302,23 @@ fn host_version_optional_backwards_compatibility() {
     let roundtrip: SignalingMessage = serde_json::from_str(&json).unwrap();
     assert_eq!(roundtrip, versioned);
 }
+
+#[test]
+fn replay_guard_enforces_hard_capacity_and_recovers_after_expiry() {
+    use pd_protocol::auth::{MAX_REPLAY_ENTRIES, WOL_TIMESTAMP_WINDOW_SECS};
+
+    let mut guard = ReplayGuard::default();
+    let base_ts = 1_700_000_000;
+    for i in 0..MAX_REPLAY_ENTRIES {
+        assert!(guard.check_and_insert(&format!("nonce-{i}"), base_ts));
+    }
+    assert_eq!(guard.len(), MAX_REPLAY_ENTRIES);
+
+    // Extra distinct nonce inside the same active window is rejected.
+    assert!(!guard.check_and_insert("overflow-nonce", base_ts));
+
+    // After the replay window expires, old entries evict and new ones succeed.
+    let after_window = base_ts + WOL_TIMESTAMP_WINDOW_SECS * 2 + 1;
+    assert!(guard.check_and_insert("fresh-nonce", after_window));
+    assert_eq!(guard.len(), 1);
+}

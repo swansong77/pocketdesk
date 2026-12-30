@@ -319,6 +319,7 @@ class _MultiSessionScreenState extends State<MultiSessionScreen>
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 IconButton(
+                                  tooltip: 'Back to Home',
                                   icon: const Icon(Icons.arrow_back, size: 18),
                                   onPressed: () => Navigator.of(context).pop(),
                                 ),

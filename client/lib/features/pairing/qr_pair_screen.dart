@@ -6,6 +6,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../app/theme.dart';
 import '../../app/widgets.dart';
+import '../../core/config/app_logger.dart';
 import '../../core/discovery/discovery_service.dart';
 import '../../core/discovery/tailscale_cli_reader.dart';
 import '../../core/protocol/identity_store.dart';
@@ -122,7 +123,9 @@ class _QrPairScreenState extends State<QrPairScreen> {
     final ctrl = _ensureScannerController();
     try {
       await ctrl.stop();
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.warn('pair', 'Camera stop before retry failed: $e');
+    }
     try {
       await ctrl.start();
     } catch (e) {

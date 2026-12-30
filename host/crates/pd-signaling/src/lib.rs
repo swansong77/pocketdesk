@@ -3,6 +3,7 @@ pub mod mdns;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Result;
 use pd_capture::create_default_capturer;
@@ -115,6 +116,10 @@ pub async fn run_signaling_listener(
     }
 }
 
+/// Timeout for TLS handshake + initial signaling frame to prevent stalled
+/// sockets from tying up tasks indefinitely.
+const INITIAL_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
 async fn handle_connection(
     tcp: TcpStream,
     peer_addr: SocketAddr,
@@ -122,8 +127,24 @@ async fn handle_connection(
     tls_fp: String,
     state: SignalingState,
 ) -> Result<()> {
-    let mut tls_stream = acceptor.accept(tcp).await?;
-    let Some(first) = read_msg(&mut tls_stream).await? else {
+    handle_connection_with_timeout(tcp, peer_addr, acceptor, tls_fp, state, INITIAL_HANDSHAKE_TIMEOUT).await
+}
+
+async fn handle_connection_with_timeout(
+    tcp: TcpStream,
+    peer_addr: SocketAddr,
+    acceptor: TlsAcceptor,
+    tls_fp: String,
+    state: SignalingState,
+    handshake_timeout: Duration,
+) -> Result<()> {
+    let mut tls_stream = tokio::time::timeout(handshake_timeout, acceptor.accept(tcp))
+        .await
+        .map_err(|_| anyhow::anyhow!("TLS handshake timed out"))??;
+    let Some(first) = tokio::time::timeout(handshake_timeout, read_msg(&mut tls_stream))
+        .await
+        .map_err(|_| anyhow::anyhow!("initial signaling message timed out"))??
+    else {
         return Ok(());
     };
 
@@ -552,4 +573,41 @@ where
 
 fn tcp_local_port(stream: &tokio_rustls::server::TlsStream<TcpStream>) -> Option<u16> {
     stream.get_ref().0.local_addr().ok().map(|a| a.port())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn stalled_tls_client_times_out_promptly() {
+        let tls = build_ephemeral_tls().expect("ephemeral TLS");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local_addr");
+        let _client = TcpStream::connect(addr).await.expect("connect");
+        let (server_tcp, peer_addr) = listener.accept().await.expect("accept");
+
+        let tmp = std::env::temp_dir().join(format!("pd_sig_test_{}", uuid::Uuid::new_v4()));
+        let store = PeerStore::open(tmp.clone()).expect("temp store");
+        let state = SignalingState {
+            identity: DeviceIdentity::generate("TestHost"),
+            store,
+            pair_token: Arc::new(RwLock::new(None)),
+            replay_guard: Arc::new(Mutex::new(ReplayGuard::default())),
+            headless_proxy_only: true,
+        };
+
+        let res = handle_connection_with_timeout(
+            server_tcp,
+            peer_addr,
+            tls.acceptor,
+            tls.cert_fingerprint_hex,
+            state,
+            Duration::from_millis(80),
+        )
+        .await;
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert!(res.is_err(), "expected timeout error for stalled TLS peer");
+        assert!(res.unwrap_err().to_string().contains("timed out"));
+    }
 }

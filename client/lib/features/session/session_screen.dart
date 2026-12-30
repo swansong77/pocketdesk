@@ -416,7 +416,8 @@ class _SessionScreenState extends State<SessionScreen>
 
   Future<void> _handleDroppedFiles(List<String> paths) async {
     for (final path in paths) {
-      setState(() => _transferBanner = 'Sending ${path.split('/').last}...');
+      final fileName = path.split(RegExp(r'[/\\]')).last;
+      setState(() => _transferBanner = 'Sending $fileName...');
       try {
         final ack = await _session.sendFile(
           path,

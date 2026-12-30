@@ -298,6 +298,10 @@ pub fn unix_timestamp_now() -> i64 {
         .unwrap_or(0)
 }
 
+/// Hard upper bound on tracked nonces inside the replay window to prevent
+/// unbounded memory growth under burst/flood traffic.
+pub const MAX_REPLAY_ENTRIES: usize = 4096;
+
 /// Sliding-window nonce replay protector for signed Wake-on-LAN requests.
 #[derive(Debug, Default)]
 pub struct ReplayGuard {
@@ -308,13 +312,21 @@ pub struct ReplayGuard {
 impl ReplayGuard {
     pub fn check_and_insert(&mut self, nonce: &str, now_unix: i64) -> bool {
         self.evict_expired(now_unix);
-        if self.seen.contains_key(nonce) {
+        if self.seen.contains_key(nonce) || self.seen.len() >= MAX_REPLAY_ENTRIES {
             return false;
         }
         let key = nonce.to_string();
         self.seen.insert(key.clone(), now_unix);
         self.order.push_back((key, now_unix));
         true
+    }
+
+    pub fn len(&self) -> usize {
+        self.seen.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.seen.is_empty()
     }
 
     fn evict_expired(&mut self, now_unix: i64) {

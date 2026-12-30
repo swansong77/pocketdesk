@@ -2,11 +2,11 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
 
 import '../../app/theme.dart';
 import '../../app/widgets.dart';
+import '../../core/config/app_logger.dart';
 import '../../core/config/app_settings.dart';
 import '../../core/config/app_version.dart';
 import '../../core/config/home_widget_bridge.dart';
@@ -21,6 +21,9 @@ import '../session/multi_session_screen.dart';
 import '../session/session_screen.dart';
 import '../session/split_screen_coordinator.dart';
 import '../settings/app_settings_sheet.dart';
+import 'host_details_dialog.dart';
+import 'host_settings_dialog.dart';
+import 'tailscale_peers_sheet.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -42,6 +45,7 @@ class _HomeScreenState extends State<HomeScreen> {
   AppSettings _settings = const AppSettings();
   TailscaleSnapshot? _localTailscale;
   Timer? _pollTimer;
+  bool _isRefreshing = false;
 
   String? _initError;
 
@@ -95,7 +99,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
       try {
         await _discovery.startMdnsBrowse();
-      } catch (_) {}
+      } catch (e) {
+        AppLogger.warn('discovery', 'mDNS browse failed to start: $e');
+      }
       await _refreshAllHosts();
       _pollTimer?.cancel();
       _pollTimer = Timer.periodic(
@@ -109,42 +115,49 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _refreshAllHosts() async {
-    final tsSnap = await TailscaleCliReader.readStatus();
-    if (mounted) {
-      setState(() => _localTailscale = tsSnap);
-    }
-
-    for (var host in _hosts) {
-      if (_wakingIds.contains(host.hostId)) continue;
-      var res = await _discovery.probeHost(host);
-
-      final missingTsInfo = (host.endpoints.tailscaleIp == null ||
-              host.endpoints.tailscaleIp!.trim().isEmpty) ||
-          (host.endpoints.magicDns == null ||
-              host.endpoints.magicDns!.trim().isEmpty);
-      if (res.status == HostStatus.online &&
-          res.activeEndpoint != null &&
-          missingTsInfo) {
-        final refreshed =
-            await _discovery.refreshHostEndpoints(host, res.activeEndpoint!);
-        if (refreshed != null) {
-          await _store.savePairedHost(refreshed);
-          host = refreshed;
-          if (mounted) {
-            final hosts = await _store.loadPairedHosts();
-            if (mounted) setState(() => _hosts = hosts);
-          }
-          res = await _discovery.probeHost(host);
-        }
+    if (_isRefreshing) return;
+    _isRefreshing = true;
+    try {
+      final tsSnap = await TailscaleCliReader.readStatus();
+      if (mounted) {
+        setState(() => _localTailscale = tsSnap);
       }
 
-      await HomeWidgetBridge.publishHostSummary(
-        host: host,
-        status: res.status,
-        path: res.path,
-      );
-      if (!mounted) return;
-      setState(() => _probes[host.hostId] = res);
+      for (var host in List<PairedHost>.from(_hosts)) {
+        if (!mounted) return;
+        if (_wakingIds.contains(host.hostId)) continue;
+        var res = await _discovery.probeHost(host);
+
+        final missingTsInfo = (host.endpoints.tailscaleIp == null ||
+                host.endpoints.tailscaleIp!.trim().isEmpty) ||
+            (host.endpoints.magicDns == null ||
+                host.endpoints.magicDns!.trim().isEmpty);
+        if (res.status == HostStatus.online &&
+            res.activeEndpoint != null &&
+            missingTsInfo) {
+          final refreshed =
+              await _discovery.refreshHostEndpoints(host, res.activeEndpoint!);
+          if (refreshed != null) {
+            await _store.savePairedHost(refreshed);
+            host = refreshed;
+            if (mounted) {
+              final hosts = await _store.loadPairedHosts();
+              if (mounted) setState(() => _hosts = hosts);
+            }
+            res = await _discovery.probeHost(host);
+          }
+        }
+
+        await HomeWidgetBridge.publishHostSummary(
+          host: host,
+          status: res.status,
+          path: res.path,
+        );
+        if (!mounted) return;
+        setState(() => _probes[host.hostId] = res);
+      }
+    } finally {
+      _isRefreshing = false;
     }
   }
 
@@ -331,82 +344,10 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _showHostDetails(PairedHost host) async {
-    final probe = _probes[host.hostId];
-    await showDialog<void>(
+    await showHostDetailsDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(host.name),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _detailRow('Host ID', host.hostId),
-              _detailRow(
-                'Host Version',
-                probe?.hostVersion != null
-                    ? 'v${probe!.hostVersion}'
-                    : 'Unknown (offline or pre-0.1.23)',
-              ),
-              _detailRow('Client Version', kPocketDeskClientVersionLabel),
-              _detailRow('Ed25519 Key', host.ed25519PubB64),
-              _detailRow(
-                'LAN Endpoints',
-                host.endpoints.lan.isEmpty
-                    ? 'None'
-                    : host.endpoints.lan.join(', '),
-              ),
-              _detailRow(
-                'Tailscale IP',
-                host.endpoints.tailscaleIp ?? 'Not configured',
-              ),
-              _detailRow(
-                'MagicDNS',
-                host.endpoints.magicDns ?? 'Not configured',
-              ),
-              _detailRow(
-                'MAC Addresses',
-                host.macAddrs.isEmpty ? 'None' : host.macAddrs.join(', '),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Clipboard.setData(ClipboardData(text: host.ed25519PubB64));
-              Navigator.pop(ctx);
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Copied host Ed25519 key')),
-              );
-            },
-            child: const Text('Copy Key'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _detailRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label,
-              style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: PocketDeskTheme.accent)),
-          const SizedBox(height: 2),
-          SelectableText(value,
-              style: const TextStyle(fontSize: 12, color: Colors.white70)),
-        ],
-      ),
+      host: host,
+      probe: _probes[host.hostId],
     );
   }
 
@@ -577,149 +518,16 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _openHostSettings(PairedHost host) async {
-    String? selectedProxyId = host.wolProxyHostId;
-    final bcastCtrl = TextEditingController(text: host.broadcastIp);
-    final tsIpCtrl =
-        TextEditingController(text: host.endpoints.tailscaleIp ?? '');
-    final magicDnsCtrl =
-        TextEditingController(text: host.endpoints.magicDns ?? '');
-    final existingUnlockPw = await _store.loadHostUnlockPassword(host.hostId);
-    final unlockPwCtrl = TextEditingController(text: existingUnlockPw ?? '');
-    bool enableBiometricUnlock = existingUnlockPw != null;
-    final proxyCandidates =
-        _hosts.where((h) => h.hostId != host.hostId).toList();
-
-    if (!mounted) return;
-    final saved = await showDialog<bool>(
+    final updated = await showHostSettingsDialog(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: Text('${host.name} Settings'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'MACs: ${host.macAddrs.isEmpty ? "None recorded" : host.macAddrs.join(", ")}',
-                  style: const TextStyle(fontSize: 12, color: Colors.white70),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: tsIpCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Host Tailscale IP',
-                    hintText: 'e.g. 100.64.0.10',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: magicDnsCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Host MagicDNS Name (optional)',
-                    hintText: 'e.g. my-mac.tailnet.ts.net',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                DropdownButtonFormField<String?>(
-                  initialValue:
-                      proxyCandidates.any((c) => c.hostId == selectedProxyId)
-                          ? selectedProxyId
-                          : null,
-                  decoration: const InputDecoration(
-                    labelText: 'Wake-on-LAN Proxy (for Tailscale)',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: [
-                    const DropdownMenuItem<String?>(
-                      value: null,
-                      child: Text('None (Direct LAN Broadcast)'),
-                    ),
-                    for (final candidate in proxyCandidates)
-                      DropdownMenuItem<String?>(
-                        value: candidate.hostId,
-                        child: Text(candidate.name),
-                      ),
-                  ],
-                  onChanged: (v) => setDialogState(() => selectedProxyId = v),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: bcastCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'LAN Broadcast IP',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Opt-in Biometric Lock-Screen Unlock'),
-                  subtitle: const Text(
-                    'WARNING: Stores your PC password in Android Keystore / iOS Keychain and sends it over the encrypted channel only after Face ID / fingerprint.',
-                    style: TextStyle(fontSize: 11, color: Colors.amberAccent),
-                  ),
-                  value: enableBiometricUnlock,
-                  onChanged: (v) =>
-                      setDialogState(() => enableBiometricUnlock = v),
-                ),
-                if (enableBiometricUnlock)
-                  TextField(
-                    controller: unlockPwCtrl,
-                    obscureText: true,
-                    decoration: const InputDecoration(
-                      labelText: 'PC Lock-Screen Password',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      ),
+      host: host,
+      allHosts: _hosts,
+      store: _store,
     );
-
-    if (saved == true) {
-      if (enableBiometricUnlock && unlockPwCtrl.text.isNotEmpty) {
-        await _store.saveHostUnlockPassword(host.hostId, unlockPwCtrl.text);
-      } else {
-        await _store.clearHostUnlockPassword(host.hostId);
-      }
-      final nextTsIp = tsIpCtrl.text.trim();
-      final nextMagicDns = magicDnsCtrl.text.trim();
-      final updatedHost = host.copyWith(
-        endpoints: HostEndpoints(
-          lan: host.endpoints.lan,
-          tailscaleIp: nextTsIp.isEmpty ? null : nextTsIp,
-          magicDns: nextMagicDns.isEmpty ? null : nextMagicDns,
-        ),
-        wolProxyHostId: selectedProxyId,
-        clearWolProxy: selectedProxyId == null,
-        broadcastIp: bcastCtrl.text.trim().isEmpty
-            ? '255.255.255.255'
-            : bcastCtrl.text.trim(),
-      );
-      await _store.savePairedHost(updatedHost);
-      final hosts = await _store.loadPairedHosts();
-      if (mounted) setState(() => _hosts = hosts);
-      unawaited(_refreshAllHosts());
-    }
-    tsIpCtrl.dispose();
-    magicDnsCtrl.dispose();
-    bcastCtrl.dispose();
-    unlockPwCtrl.dispose();
+    if (updated == null) return;
+    final hosts = await _store.loadPairedHosts();
+    if (mounted) setState(() => _hosts = hosts);
+    unawaited(_refreshAllHosts());
   }
 
   Future<void> _showTailscalePeersSheet() async {
@@ -728,141 +536,18 @@ class _HomeScreenState extends State<HomeScreen> {
       setState(() => _localTailscale = snap);
     }
     if (!mounted) return;
-    await showModalBottomSheet<void>(
+    await showTailscalePeersSheet(
       context: context,
-      isScrollControlled: true,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      Icons.hub_outlined,
-                      size: 20,
-                      color: snap.available
-                          ? const Color(0xFF93C5FD)
-                          : PocketDeskTheme.offline,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        snap.available
-                            ? 'Tailscale Active${snap.selfIp != null ? " (${snap.selfIp})" : ""}'
-                            : 'Tailscale VPN Not Detected',
-                        style: const TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'Refresh Tailscale Status',
-                      icon: const Icon(Icons.refresh, size: 18),
-                      onPressed: () async {
-                        Navigator.pop(ctx);
-                        await _refreshAllHosts();
-                        if (mounted) _showTailscalePeersSheet();
-                      },
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  snap.available
-                      ? 'Interface: ${snap.localInterface ?? "tailscale"} · Device-to-device encrypted tailnet ready.'
-                      : 'Turn on the Tailscale app on this device (signed into the same tailnet as your host PC) to connect remotely.',
-                  style: const TextStyle(fontSize: 12.5, color: Colors.white70),
-                ),
-                if (_hosts.isNotEmpty) ...[
-                  const SizedBox(height: 14),
-                  const Text(
-                    'Paired PCs over Tailscale',
-                    style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF93C5FD)),
-                  ),
-                  const SizedBox(height: 6),
-                  for (final host in _hosts)
-                    Builder(builder: (_) {
-                      final probe = _probes[host.hostId];
-                      final tsAddr = host.endpoints.tailscaleIp ??
-                          host.endpoints.magicDns;
-                      final tsOnline = probe?.tailscaleReachable == true;
-                      return ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        leading: Icon(
-                          Icons.circle,
-                          size: 10,
-                          color: tsOnline
-                              ? PocketDeskTheme.online
-                              : (tsAddr != null
-                                  ? PocketDeskTheme.warning
-                                  : PocketDeskTheme.offline),
-                        ),
-                        title: Text(host.name),
-                        subtitle: Text(
-                          tsAddr != null
-                              ? '$tsAddr · ${tsOnline ? "Reachable" : "Checking / Unreachable on port 47989"}'
-                              : 'No Tailscale IP saved yet (open Host Settings to set)',
-                          style: const TextStyle(fontSize: 11.5),
-                        ),
-                        trailing: tsAddr != null
-                            ? FilledButton.tonal(
-                                onPressed: () {
-                                  Navigator.pop(ctx);
-                                  _connect(host,
-                                      forcePath: ConnectionPath.tailscale);
-                                },
-                                child: const Text('Connect'),
-                              )
-                            : OutlinedButton(
-                                onPressed: () {
-                                  Navigator.pop(ctx);
-                                  _openHostSettings(host);
-                                },
-                                child: const Text('Set IP'),
-                              ),
-                      );
-                    }),
-                ],
-                if (snap.peers.isNotEmpty) ...[
-                  const SizedBox(height: 14),
-                  const Text(
-                    'Tailnet CLI Peers',
-                    style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white70),
-                  ),
-                  const SizedBox(height: 4),
-                  for (final peer in snap.peers)
-                    ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(
-                        Icons.circle,
-                        size: 10,
-                        color: peer.online
-                            ? PocketDeskTheme.online
-                            : PocketDeskTheme.offline,
-                      ),
-                      title: Text(peer.hostName),
-                      subtitle: Text(
-                        '${peer.ipv4 ?? ""} · ${peer.dnsName}',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                    ),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
+      snapshot: snap,
+      hosts: _hosts,
+      probes: _probes,
+      onRefresh: () async {
+        await _refreshAllHosts();
+        if (mounted) _showTailscalePeersSheet();
+      },
+      onConnectTailscale: (host) =>
+          _connect(host, forcePath: ConnectionPath.tailscale),
+      onOpenHostSettings: _openHostSettings,
     );
   }
 

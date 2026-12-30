@@ -1,7 +1,14 @@
 #![cfg(target_os = "macos")]
 
 use std::ffi::{c_char, c_void, CString};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+
+fn lock_tray<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| {
+        tracing::warn!("tray state mutex poisoned; recovering");
+        e.into_inner()
+    })
+}
 
 use anyhow::Result;
 use pd_system::{check_host_permissions, request_host_permissions};
@@ -257,7 +264,7 @@ unsafe fn refresh_permissions_ui() {
         return;
     };
     let (status_item, perm_item, code_item, info_label, info_text, pair_code) = {
-        let st = st_arc.lock().expect("tray state lock");
+        let st = lock_tray(&st_arc);
         (
             st.status_item,
             st.perm_menu_item,
@@ -314,7 +321,7 @@ unsafe fn refresh_qr_image_and_show(show_window: bool) {
         return;
     };
     let (qr_json, image_view, window, app) = {
-        let mut st = state_arc.lock().expect("tray state lock");
+        let mut st = lock_tray(&state_arc);
         if let Ok((fresh_json, fresh_code)) = (st.generate_qr)() {
             st.current_qr_json = fresh_json;
             st.current_pair_code = fresh_code;
@@ -338,7 +345,7 @@ unsafe fn refresh_qr_image_and_show(show_window: bool) {
 }
 
 unsafe fn build_qr_window(state_arc: &Arc<Mutex<MacTrayState>>) {
-    let st = state_arc.lock().expect("tray state lock");
+    let st = lock_tray(&state_arc);
     let frame = NSRect {
         origin: NSPoint { x: 0.0, y: 0.0 },
         size: NSSize { width: 380.0, height: 500.0 },
@@ -452,7 +459,7 @@ unsafe fn build_qr_window(state_arc: &Arc<Mutex<MacTrayState>>) {
     let _ = msg0(info_lbl, sel("retain"));
 
     drop(st);
-    let mut st_mut = state_arc.lock().expect("tray state lock");
+    let mut st_mut = lock_tray(&state_arc);
     st_mut.qr_window = win;
     st_mut.qr_image_view = img_view;
     st_mut.info_label = info_lbl;
@@ -471,7 +478,7 @@ extern "C" fn on_refresh_qr(_self: Id, _cmd: Sel, _sender: Id) {
 
 extern "C" fn on_copy_qr(_self: Id, _cmd: Sel, _sender: Id) {
     if let Some(st_arc) = TRAY_STATE.get() {
-        let mut st = st_arc.lock().expect("tray state lock");
+        let mut st = lock_tray(&st_arc);
         if st.current_qr_json.is_empty() {
             if let Ok((fresh_json, fresh_code)) = (st.generate_qr)() {
                 st.current_qr_json = fresh_json;
@@ -486,7 +493,7 @@ extern "C" fn on_copy_qr(_self: Id, _cmd: Sel, _sender: Id) {
 
 extern "C" fn on_copy_pair_code(_self: Id, _cmd: Sel, _sender: Id) {
     if let Some(st_arc) = TRAY_STATE.get() {
-        let mut st = st_arc.lock().expect("tray state lock");
+        let mut st = lock_tray(&st_arc);
         if st.current_pair_code.is_empty() {
             if let Ok((fresh_json, fresh_code)) = (st.generate_qr)() {
                 st.current_qr_json = fresh_json;
@@ -504,7 +511,7 @@ extern "C" fn on_copy_pair_code(_self: Id, _cmd: Sel, _sender: Id) {
 
 extern "C" fn on_copy_address(_self: Id, _cmd: Sel, _sender: Id) {
     if let Some(st_arc) = TRAY_STATE.get() {
-        let addr = st_arc.lock().expect("tray state lock").preferred_address.clone();
+        let addr = lock_tray(&st_arc).preferred_address.clone();
         unsafe { copy_to_pasteboard(&addr) };
     }
 }
@@ -586,7 +593,7 @@ extern "C" fn on_open_screen_recording(_self: Id, _cmd: Sel, _sender: Id) {
 extern "C" fn on_toggle_autostart(_self: Id, _cmd: Sel, _sender: Id) {
     if let Some(st_arc) = TRAY_STATE.get() {
         let (port, item, dock_item) = {
-            let st = st_arc.lock().expect("tray state lock");
+            let st = lock_tray(&st_arc);
             (st.port, st.autostart_menu_item, st.dock_autostart_item)
         };
         match autostart::toggle_from_tray(port) {
@@ -608,7 +615,7 @@ extern "C" fn on_toggle_autostart(_self: Id, _cmd: Sel, _sender: Id) {
 
 extern "C" fn on_quit(_self: Id, _cmd: Sel, _sender: Id) {
     if let Some(st_arc) = TRAY_STATE.get() {
-        let st = st_arc.lock().expect("tray state lock");
+        let st = lock_tray(&st_arc);
         st.shutdown_tx.notify_waiters();
         let app = st.app;
         drop(st);
@@ -629,7 +636,7 @@ extern "C" fn app_should_handle_reopen(_self: Id, _cmd: Sel, _app: Id, has_visib
 
 extern "C" fn app_dock_menu(_self: Id, _cmd: Sel, _app: Id) -> Id {
     if let Some(st_arc) = TRAY_STATE.get() {
-        return st_arc.lock().expect("tray state lock").dock_menu;
+        return lock_tray(&st_arc).dock_menu;
     }
     std::ptr::null_mut()
 }

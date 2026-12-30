@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/config/app_logger.dart';
 import '../../core/config/dock_config.dart';
 import '../../core/input/keyboard_bridge.dart';
 import '../../core/transport/webrtc_session.dart';
@@ -348,6 +349,7 @@ class _DockEditorSheetState extends State<DockEditorSheet>
                             title: Text(item.label),
                             subtitle: Text(item.kind.name),
                             trailing: IconButton(
+                              tooltip: 'Remove item',
                               icon: const Icon(Icons.delete_outline),
                               onPressed: () {
                                 final items = List<DockItem>.from(prof.items)
@@ -637,6 +639,7 @@ class _DockEditorSheetState extends State<DockEditorSheet>
                             title: Text('Match: ${r.matchExecutable}'),
                             subtitle: Text('Profile: ${r.profileId}'),
                             trailing: IconButton(
+                              tooltip: 'Delete rule',
                               icon: const Icon(Icons.delete_outline),
                               onPressed: () {
                                 final rules =
@@ -680,7 +683,9 @@ class _DockEditorSheetState extends State<DockEditorSheet>
             errorBuilder: (_, __, ___) => const Icon(Icons.apps),
           ),
         );
-      } catch (_) {}
+      } catch (e) {
+        AppLogger.warn('dock', 'Invalid app icon base64 payload: $e');
+      }
     }
     return const Icon(Icons.apps);
   }

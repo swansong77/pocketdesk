@@ -1,6 +1,13 @@
 #![cfg(target_os = "windows")]
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+
+fn lock_win_tray<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| {
+        tracing::warn!("windows tray state mutex poisoned; recovering");
+        e.into_inner()
+    })
+}
 
 use anyhow::Result;
 use pd_system::{ClipboardProvider, OsClipboard};
@@ -143,7 +150,7 @@ fn refresh_qr_pixels() {
     let Some(lock) = WIN_STATE.get() else {
         return;
     };
-    let mut st = lock.lock().expect("win tray lock");
+    let mut st = lock_win_tray(lock);
     if let Ok((fresh_json, fresh_code)) = (st.generate_qr)() {
         st.current_qr_json = fresh_json;
         st.current_pair_code = fresh_code;
@@ -167,7 +174,7 @@ unsafe fn show_qr_window() {
     let Some(lock) = WIN_STATE.get() else {
         return;
     };
-    let st = lock.lock().expect("win tray lock");
+    let st = lock_win_tray(lock);
     let hwnd = HWND(st.qr_hwnd as *mut core::ffi::c_void);
     drop(st);
     if !hwnd.0.is_null() {
@@ -332,7 +339,7 @@ unsafe extern "system" fn tray_wnd_proc(
                 let _ = GetCursorPos(&mut pt);
                 if let Ok(hmenu) = CreatePopupMenu() {
                     if let Some(lock) = WIN_STATE.get() {
-                        let st = lock.lock().expect("win tray lock");
+                        let st = lock_win_tray(lock);
                         let hdr = to_wide_null(&format!(
                             "PocketDesk Host v{} · {} (:{})",
                             env!("CARGO_PKG_VERSION"),
@@ -350,7 +357,7 @@ unsafe extern "system" fn tray_wnd_proc(
                     let code_label = WIN_STATE
                         .get()
                         .map(|m| {
-                            let st = m.lock().expect("win tray lock");
+                            let st = lock_win_tray(m);
                             format!("Copy Pair Code ({})", format_code_dash(&st.current_pair_code))
                         })
                         .unwrap_or_else(|| "Copy Pair Code".into());
@@ -397,7 +404,7 @@ unsafe extern "system" fn tray_wnd_proc(
                 IDM_SETUP_CHECK => {
                     let body = WIN_STATE
                         .get()
-                        .map(|m| m.lock().expect("lock").setup_summary.clone())
+                        .map(|m| lock_win_tray(m).setup_summary.clone())
                         .unwrap_or_else(|| "Diagnostics unavailable.".into());
                     let wide = to_wide_null(&body);
                     MessageBoxW(
@@ -410,7 +417,7 @@ unsafe extern "system" fn tray_wnd_proc(
                 IDM_TOGGLE_AUTOSTART => {
                     let port = WIN_STATE
                         .get()
-                        .map(|m| m.lock().expect("lock").port)
+                        .map(|m| lock_win_tray(m).port)
                         .unwrap_or(47989);
                     if let Err(err) = autostart::toggle_from_tray(port) {
                         let wide = to_wide_null(&format!("Failed to update auto-start: {err}"));
@@ -437,7 +444,7 @@ unsafe extern "system" fn tray_wnd_proc(
 
 fn copy_current_qr() {
     if let Some(lock) = WIN_STATE.get() {
-        let mut st = lock.lock().expect("win tray lock");
+        let mut st = lock_win_tray(lock);
         if st.current_qr_json.is_empty() {
             if let Ok((fresh_json, fresh_code)) = (st.generate_qr)() {
                 st.current_qr_json = fresh_json;
@@ -452,7 +459,7 @@ fn copy_current_qr() {
 
 fn copy_current_code() {
     if let Some(lock) = WIN_STATE.get() {
-        let mut st = lock.lock().expect("win tray lock");
+        let mut st = lock_win_tray(lock);
         if st.current_pair_code.is_empty() {
             if let Ok((fresh_json, fresh_code)) = (st.generate_qr)() {
                 st.current_qr_json = fresh_json;
@@ -491,7 +498,7 @@ unsafe extern "system" fn qr_wnd_proc(
             let _ = DeleteObject(bg);
 
             if let Some(lock) = WIN_STATE.get() {
-                let st = lock.lock().expect("win tray lock");
+                let st = lock_win_tray(lock);
                 if st.qr_w > 0 && st.qr_h > 0 && !st.qr_bgra.is_empty() {
                     let bmi = BITMAPINFO {
                         bmiHeader: BITMAPINFOHEADER {

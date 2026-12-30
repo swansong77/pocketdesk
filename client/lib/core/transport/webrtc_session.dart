@@ -394,6 +394,8 @@ class PocketDeskSession {
     sendControl({'type': 'set_keep_awake', 'enabled': enabled});
   }
 
+  DateTime? _lastStatsErrorLog;
+
   Future<int?> _readInboundVideoProgress() async {
     final pc = _pc;
     if (pc == null) return null;
@@ -410,7 +412,14 @@ class PocketDeskSession {
           }
         }
       }
-    } catch (_) {}
+    } catch (e) {
+      final now = DateTime.now();
+      if (_lastStatsErrorLog == null ||
+          now.difference(_lastStatsErrorLog!) > const Duration(seconds: 30)) {
+        _lastStatsErrorLog = now;
+        AppLogger.warn('webrtc', 'getStats() failed: $e');
+      }
+    }
     return null;
   }
 

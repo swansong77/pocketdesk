@@ -231,43 +231,52 @@ class _LetterboxPanelViewState extends State<LetterboxPanelView> {
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
                 IconButton(
+                  tooltip: 'Previous track',
                   icon: const Icon(Icons.skip_previous_rounded, size: 20),
                   color: Colors.white70,
                   onPressed: () => widget.onTapMediaKey('MediaTrackPrevious'),
                 ),
-                InkWell(
-                  borderRadius: BorderRadius.circular(999),
-                  onTap: () => widget.onTapMediaKey('MediaPlayPause'),
-                  child: Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: PocketDeskTheme.accent.withValues(alpha: 0.16),
-                      border: Border.all(
-                        color: PocketDeskTheme.accent.withValues(alpha: 0.35),
+                Semantics(
+                  button: true,
+                  label: 'Play or Pause',
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () => widget.onTapMediaKey('MediaPlayPause'),
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: PocketDeskTheme.accent.withValues(alpha: 0.16),
+                        border: Border.all(
+                          color: PocketDeskTheme.accent.withValues(alpha: 0.35),
+                        ),
                       ),
+                      child: const Icon(Icons.play_arrow_rounded,
+                          size: 20, color: PocketDeskTheme.accent),
                     ),
-                    child: const Icon(Icons.play_arrow_rounded,
-                        size: 20, color: PocketDeskTheme.accent),
                   ),
                 ),
                 IconButton(
+                  tooltip: 'Next track',
                   icon: const Icon(Icons.skip_next_rounded, size: 20),
                   color: Colors.white70,
                   onPressed: () => widget.onTapMediaKey('MediaTrackNext'),
                 ),
                 Container(width: 1, height: 18, color: Colors.white12),
                 IconButton(
+                  tooltip: 'Mute audio',
                   icon: const Icon(Icons.volume_off_rounded, size: 18),
                   color: Colors.white60,
                   onPressed: () => widget.onTapMediaKey('AudioVolumeMute'),
                 ),
                 IconButton(
+                  tooltip: 'Volume down',
                   icon: const Icon(Icons.volume_down_rounded, size: 20),
                   color: Colors.white70,
                   onPressed: () => widget.onTapMediaKey('AudioVolumeDown'),
                 ),
                 IconButton(
+                  tooltip: 'Volume up',
                   icon: const Icon(Icons.volume_up_rounded, size: 20),
                   color: Colors.white70,
                   onPressed: () => widget.onTapMediaKey('AudioVolumeUp'),
@@ -409,21 +418,25 @@ class _FloatingToolsOverlayState extends State<FloatingToolsOverlay> {
                     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
                       IconButton(
+                        tooltip: 'Previous track',
                         icon: const Icon(Icons.skip_previous),
                         onPressed: () =>
                             widget.onTapMediaKey('MediaTrackPrevious'),
                       ),
                       IconButton(
+                        tooltip: 'Play or Pause',
                         icon: const Icon(Icons.play_arrow),
                         onPressed: () =>
                             widget.onTapMediaKey('MediaPlayPause'),
                       ),
                       IconButton(
+                        tooltip: 'Next track',
                         icon: const Icon(Icons.skip_next),
                         onPressed: () =>
                             widget.onTapMediaKey('MediaTrackNext'),
                       ),
                       IconButton(
+                        tooltip: 'Volume up',
                         icon: const Icon(Icons.volume_up),
                         onPressed: () =>
                             widget.onTapMediaKey('AudioVolumeUp'),

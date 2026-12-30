@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import '../config/app_logger.dart';
+
 class TailscalePeer {
   final String hostName;
   final String dnsName;
@@ -78,18 +80,46 @@ class TailscaleCliReader {
     return const ['tailscale', '/usr/bin/tailscale', '/usr/local/bin/tailscale'];
   }
 
+  static String? _cachedCliBin;
+  static DateTime? _lastCliErrLog;
+  static DateTime? _lastIfaceErrLog;
+  static const Duration _cliTimeout = Duration(seconds: 3);
+
+  static void _logThrottled(DateTime? last, void Function(DateTime) setLast, String msg) {
+    final now = DateTime.now();
+    if (last == null || now.difference(last) > const Duration(seconds: 30)) {
+      setLast(now);
+      AppLogger.warn('tailscale', msg);
+    }
+  }
+
   static Future<TailscaleSnapshot> readStatus() async {
     if (isDesktopSupported) {
-      for (final bin in _desktopCliCandidates()) {
+      final candidates = <String>[
+        if (_cachedCliBin != null) _cachedCliBin!,
+        ..._desktopCliCandidates().where((b) => b != _cachedCliBin),
+      ];
+      for (final bin in candidates) {
         try {
-          final result = await Process.run(bin, ['status', '--json']);
+          final result = await Process.run(bin, ['status', '--json'])
+              .timeout(_cliTimeout);
           if (result.exitCode == 0) {
+            _cachedCliBin = bin;
             final snap = parseStatusJson(result.stdout as String);
             if (snap.available || snap.peers.isNotEmpty) {
               return snap;
             }
           }
-        } catch (_) {}
+        } catch (e) {
+          if (bin == _cachedCliBin) {
+            _cachedCliBin = null;
+            _logThrottled(
+              _lastCliErrLog,
+              (t) => _lastCliErrLog = t,
+              'Tailscale CLI probe failed for $bin: $e',
+            );
+          }
+        }
       }
     }
 
@@ -112,7 +142,13 @@ class TailscaleCliReader {
           tsIpv6 = raw['tailscaleIpv6'] as String?;
           ifaceName = raw['interfaceName'] as String?;
         }
-      } catch (_) {}
+      } catch (e) {
+        _logThrottled(
+          _lastIfaceErrLog,
+          (t) => _lastIfaceErrLog = t,
+          'Android Tailscale status channel failed: $e',
+        );
+      }
     }
 
     if (tsIp == null) {
@@ -141,7 +177,13 @@ class TailscaleCliReader {
             ifaceName = ni.name;
           }
         }
-      } catch (_) {}
+      } catch (e) {
+        _logThrottled(
+          _lastIfaceErrLog,
+          (t) => _lastIfaceErrLog = t,
+          'Network interface scan failed: $e',
+        );
+      }
     }
 
     final resolvedIp = tsIp ?? tsIpv6;

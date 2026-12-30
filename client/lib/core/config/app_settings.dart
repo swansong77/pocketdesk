@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../config/app_logger.dart';
 import '../protocol/models.dart';
 
 enum StreamQualityPreset {
@@ -109,7 +110,9 @@ class AppSettingsStore {
     if (raw != null && raw.isNotEmpty) {
       try {
         return AppSettings.fromJson(jsonDecode(raw) as Map<String, dynamic>);
-      } catch (_) {}
+      } catch (e) {
+        AppLogger.warn('settings', 'Corrupt app settings JSON; falling back: $e');
+      }
     }
     final legacyBio = prefs.getBool(_bioLegacyKey) ?? false;
     return AppSettings(requireBiometricsOnOpen: legacyBio);

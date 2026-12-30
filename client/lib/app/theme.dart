@@ -12,7 +12,7 @@ class PocketDeskTheme {
   static const Color accentDeep = Color(0xFF0A242E);
   static const Color online = Color(0xFF35D07F);
   static const Color warning = Color(0xFFFBBF24);
-  static const Color offline = Color(0xFF7B8499);
+  static const Color offline = Color(0xFF8A94AB);
   static const Color danger = Color(0xFFF87171);
 
   static ThemeData dark() {

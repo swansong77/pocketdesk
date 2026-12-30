@@ -291,7 +291,7 @@ async fn main() -> Result<()> {
 
         tokio::spawn(async move {
             let _mdns = MdnsAdvertiser::start(port, host_id, &host_name, &pub_b64, current_os_name());
-            let addr: SocketAddr = format!("0.0.0.0:{port}").parse().expect("valid addr");
+            let addr = SocketAddr::from(([0, 0, 0, 0], port));
             tokio::select! {
                 res = run_signaling_server(addr, serve_state) => {
                     if let Err(err) = res {
