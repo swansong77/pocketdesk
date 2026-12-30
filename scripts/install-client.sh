@@ -15,13 +15,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
+SIBLING_DIR="$(dirname "$ROOT_DIR")"
 FLUTTER_BIN="${FLUTTER_BIN:-$(command -v flutter || true)}"
-if [[ -z "$FLUTTER_BIN" && -x "/Volumes/SamsungT7/Applications/flutter/bin/flutter" ]]; then
-  FLUTTER_BIN="/Volumes/SamsungT7/Applications/flutter/bin/flutter"
+if [[ -z "$FLUTTER_BIN" && -x "$SIBLING_DIR/flutter/bin/flutter" ]]; then
+  FLUTTER_BIN="$SIBLING_DIR/flutter/bin/flutter"
 fi
 
-if [[ -z "${PUB_CACHE:-}" && -d "/Volumes/SamsungT7/Applications/.pub-cache" ]]; then
-  export PUB_CACHE="/Volumes/SamsungT7/Applications/.pub-cache"
+if [[ -z "${PUB_CACHE:-}" && -d "$SIBLING_DIR/.pub-cache" ]]; then
+  export PUB_CACHE="$SIBLING_DIR/.pub-cache"
 fi
 
 BUILD_ANDROID=0
@@ -68,8 +69,8 @@ if [[ "$BUILD_MACOS" -eq 1 || "$BUILD_IOS" -eq 1 || "$BUILD_IOS_IPA" -eq 1 ]]; t
   ACTIVE_DEV_DIR="$(env -u DEVELOPER_DIR xcode-select -p 2>/dev/null || true)"
   if [[ -z "${DEVELOPER_DIR:-}" ]]; then
     if [[ -z "$ACTIVE_DEV_DIR" || "$ACTIVE_DEV_DIR" == "/Library/Developer/CommandLineTools" ]]; then
-      if [[ -d "/Volumes/SamsungT7/Applications/Xcode.app/Contents/Developer" ]]; then
-        export DEVELOPER_DIR="/Volumes/SamsungT7/Applications/Xcode.app/Contents/Developer"
+      if [[ -d "$SIBLING_DIR/Xcode.app/Contents/Developer" ]]; then
+        export DEVELOPER_DIR="$SIBLING_DIR/Xcode.app/Contents/Developer"
       fi
     fi
   else

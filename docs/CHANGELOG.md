@@ -1,6 +1,26 @@
 # PocketDesk Changelog
 
-Summary of notable releases from `v0.1.6` through `v0.1.29`.
+Summary of notable releases from `v0.1.6` through `v0.1.30`.
+
+## v0.1.30
+- **Security & reliability hardening:**
+  - Hardened client `IdentityStore` fallback keystore (`pocketdesk_keystore_v1.json`) to atomic temp-file-then-rename writes with `0700` dir / `0600` file permissions and single-backup corrupt JSON recovery (`rename` to `.corrupt.<ts>`).
+  - Enforced `MAX_REPLAY_ENTRIES = 4096` hard cap in `ReplayGuard` (`pd-protocol`) and a `10s` `INITIAL_HANDSHAKE_TIMEOUT` on `pd-signaling` to block stalled TLS handshakes.
+  - Added a `3s` timeout and cached CLI binary path to `TailscaleCliReader.readStatus()`, preventing hung daemons from stalling host refreshes.
+  - Replaced all 10 silent `catch (_) {}` blocks across `client/lib/` with structured/throttled `AppLogger` entries and replaced 21 panic-prone tray mutex `.lock().expect(...)` calls in `tray_macos.rs` and `tray_win.rs` with poison-recovering helpers.
+  - Replaced `SocketAddr::parse().expect(...)` in `pd-agent/src/main.rs` with `SocketAddr::from(([0, 0, 0, 0], port))`.
+- **Modular client architecture & bug fixes:**
+  - Extracted `host_details_dialog.dart`, `host_settings_dialog.dart` (with `try/finally` controller disposal fixing a leak on early unmount), and `tailscale_peers_sheet.dart` out of `home_screen.dart` (~317 lines removed).
+  - Added `_isRefreshing` re-entrancy guard and host list snapshot copy to `_refreshAllHosts()` so overlapping 4s polls never stack.
+  - Fixed Windows backslash path splitting in `SessionScreen` file-drop status banner.
+- **Design, accessibility & diagnostics:**
+  - Raised `PocketDeskTheme.offline` contrast (`#7B8499` → `#8A94AB`) to pass WCAG AA across all surfaces.
+  - Added `tooltip:` labels to 13 `IconButton`s across `widgets.dart`, `dock_editor_sheet.dart`, `letterbox_panels.dart`, and `multi_session_screen.dart`, plus `Semantics` on the circular Play/Pause control.
+  - Added **`AppLogger.redact()`** and a **Copy Safe** button in `LogsViewerSheet` to mask LAN/Tailscale IPv4, MAC addresses, and `.ts.net` hostnames before sharing logs.
+- **Tests, CI & privacy cleanup:**
+  - Added Rust unit tests for `ReplayGuard` capacity cap and stalled TLS timeout, plus 7 new Flutter tests in `client/test/hardening_and_redaction_test.dart`.
+  - Added `timeout-minutes` bounds (`20` Rust, `15` Flutter) to `.github/workflows/ci.yml`.
+  - Replaced hardcoded local drive/IP references in `scripts/run-tests.sh`, `scripts/install-client.sh`, `scripts/ios-unsigned-ipa.sh`, `scripts/ios-sim-x86.sh`, `client/test/m5_polish_test.dart`, and `client/test/widget_ui_preview_test.dart` with dynamic sibling-dir paths and RFC 6598 placeholder `100.64.0.10`.
 
 ## v0.1.29
 - **Commercial product polish & trust files:**

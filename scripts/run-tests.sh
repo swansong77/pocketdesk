@@ -37,9 +37,10 @@ if [[ ! -x "$CARGO_BIN" ]]; then
   CARGO_BIN="$(command -v cargo || true)"
 fi
 
+SIBLING_DIR="$(dirname "$ROOT_DIR")"
 FLUTTER_BIN="${FLUTTER_BIN:-$(command -v flutter || true)}"
-if [[ -z "$FLUTTER_BIN" && -x "/Volumes/SamsungT7/Applications/flutter/bin/flutter" ]]; then
-  FLUTTER_BIN="/Volumes/SamsungT7/Applications/flutter/bin/flutter"
+if [[ -z "$FLUTTER_BIN" && -x "$SIBLING_DIR/flutter/bin/flutter" ]]; then
+  FLUTTER_BIN="$SIBLING_DIR/flutter/bin/flutter"
 fi
 
 if [[ "$RUN_HOST" -eq 1 ]]; then

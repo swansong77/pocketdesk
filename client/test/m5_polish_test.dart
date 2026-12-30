@@ -350,7 +350,7 @@ void main() {
         'host_name': 'Mac-Studio',
         'ed25519_pub': 'abc123',
         'lan_addrs': ['192.168.1.11:47989'],
-        'tailscale_ip': '100.73.249.98',
+        'tailscale_ip': '100.64.0.10',
         'magic_dns': 'mac-studio.ts.net',
         'mac_addrs': ['AA:BB:CC:DD:EE:FF'],
         'pairing_active': true,
@@ -358,14 +358,14 @@ void main() {
       expect(info.hostName, 'Mac-Studio');
       expect(info.pairingActive, isTrue);
       expect(info.endpoints.lan, ['192.168.1.11:47989']);
-      expect(info.endpoints.tailscaleIp, '100.73.249.98');
+      expect(info.endpoints.tailscaleIp, '100.64.0.10');
     });
   });
 
   group('Tailscale detection and probe state', () {
     test('detects 100.64.0.0/10 Tailscale CGNAT and fd7a IPv6 addresses', () {
       expect(TailscaleCliReader.isTailscaleIpv4('100.64.0.1'), isTrue);
-      expect(TailscaleCliReader.isTailscaleIpv4('100.73.249.98'), isTrue);
+      expect(TailscaleCliReader.isTailscaleIpv4('100.64.0.10'), isTrue);
       expect(TailscaleCliReader.isTailscaleIpv4('100.127.255.254'), isTrue);
       expect(TailscaleCliReader.isTailscaleIpv4('100.63.255.1'), isFalse);
       expect(TailscaleCliReader.isTailscaleIpv4('100.128.0.1'), isFalse);
@@ -386,11 +386,11 @@ void main() {
         lanReachable: true,
         lanEndpoint: '192.168.1.11:47989',
         tailscaleReachable: true,
-        tailscaleEndpoint: '100.73.249.98:47989',
+        tailscaleEndpoint: '100.64.0.10:47989',
       );
       expect(probe.lanReachable, isTrue);
       expect(probe.tailscaleReachable, isTrue);
-      expect(probe.tailscaleEndpoint, '100.73.249.98:47989');
+      expect(probe.tailscaleEndpoint, '100.64.0.10:47989');
     });
   });
 
@@ -499,7 +499,7 @@ void main() {
         ed25519PubB64: 'pub',
         endpoints: HostEndpoints(
           lan: ['192.168.1.11:47989'],
-          tailscaleIp: '100.73.249.98',
+          tailscaleIp: '100.64.0.10',
         ),
         macAddrs: ['AA:BB:CC:DD:EE:FF'],
       );

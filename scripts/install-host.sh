@@ -112,7 +112,7 @@ if [[ "$OS_NAME" == "Darwin" ]]; then
   <key>CFBundleIdentifier</key><string>dev.pocketdesk.host</string>
   <key>CFBundleName</key><string>PocketDesk Host</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.29</string>
+  <key>CFBundleShortVersionString</key><string>0.1.30</string>
   <key>CFBundleVersion</key><string>30</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSScreenCaptureUsageDescription</key><string>PocketDesk Host captures your Mac screen to stream directly to your paired devices.</string>
