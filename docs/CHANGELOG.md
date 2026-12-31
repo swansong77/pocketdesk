@@ -1,6 +1,13 @@
 # PocketDesk Changelog
 
-Summary of notable releases from `v0.1.6` through `v0.1.30`.
+Summary of notable releases from `v0.1.6` through `v0.1.31`.
+
+## v0.1.31
+- **Non-blocking docked session header bar (`SessionHeaderBar`):**
+  - Replaced the floating top-left session pill that overlapped the host's macOS menu bar (`Apple`, app menu, `File`, `Edit`, `View`, `Window`, `Help`) and window buttons with a dedicated `40px` docked header strip strictly above the remote viewport.
+  - Preserves pixel-accurate pointer mapping (`InteractiveViewer`, `LetterboxLayoutSolver`, and `RemotePointerDispatcher` compute coordinates strictly below the bar) and truncates long host/status strings cleanly on narrow screens.
+  - Added one-tap **Hide Top Bar (Fullscreen)** toggle that expands video to 100% height and places a compact translucent **`Show Top Bar | Menu`** handle (`CollapsedSessionHandle`) in the bottom-right corner above the dock — keeping host top menus completely unobstructed even in fullscreen mode.
+  - Shifted in-viewport overlays (Virtual Display banner, transfer banner, stats overlay, app command chips) cleanly below the docked bar and added 3 widget tests in `client/test/session_header_bar_test.dart`.
 
 ## v0.1.30
 - **Security & reliability hardening:**

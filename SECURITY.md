@@ -8,8 +8,8 @@ Only the latest release receives security fixes and binary updates:
 
 | Version | Supported |
 |---|---|
-| `v0.1.30` (latest) | Yes |
-| `< v0.1.30` | No — please upgrade |
+| `v0.1.31` (latest) | Yes |
+| `< v0.1.31` | No — please upgrade |
 
 ## Reporting a Vulnerability
 

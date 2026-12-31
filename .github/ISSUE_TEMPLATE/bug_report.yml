@@ -12,7 +12,7 @@ body:
     attributes:
       label: Host OS & PocketDesk Host Version
       description: Output of `pd-agent --version` and OS version (e.g., macOS 15.2 arm64, Windows 11 x64, Ubuntu 24.04)
-      placeholder: "pd-agent v0.1.30 · macOS 15.2 arm64"
+      placeholder: "pd-agent v0.1.31 · macOS 15.2 arm64"
     validations:
       required: true
   - type: input
@@ -20,7 +20,7 @@ body:
     attributes:
       label: Client OS & PocketDesk Client Version
       description: Visible on Home pill strip / Settings (e.g., Android 15, iOS 18.2 via AltStore Classic, macOS 12.7.6 x86_64)
-      placeholder: "PocketDesk v0.1.30 · iOS 18.2 (AltStore Classic)"
+      placeholder: "PocketDesk v0.1.31 · iOS 18.2 (AltStore Classic)"
     validations:
       required: true
   - type: dropdown

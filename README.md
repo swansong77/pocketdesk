@@ -30,7 +30,7 @@ Private, zero-backend, cross-platform remote desktop for your own PCs across **h
 | [iOS Client Setup ($0 Paths)](docs/setup/ios.md) | Free Personal Apple ID signing, `x86_64`/Rosetta Simulator, unsigned `.ipa` for AltStore/Sideloadly |
 | [Tailscale & Wake-on-LAN](docs/setup/tailscale-wol.md) | Tailscale MagicDNS/IP pairing, BIOS/NIC WoL settings, **easy wake host deployment** (`scripts/deploy-wake-proxy.sh`), in-session Wake Display |
 | [Home Assistant (Raspberry Pi)](docs/setup/home-assistant.md) | Native **Home Assistant OS Add-on** (`ha-addon-wol-proxy/`) + optional YAML dashboard button |
-| [Changelog](docs/CHANGELOG.md) | Complete release history from `v0.1.6` through `v0.1.30` |
+| [Changelog](docs/CHANGELOG.md) | Complete release history from `v0.1.6` through `v0.1.31` |
 | [License (MIT)](LICENSE) · [Security Policy](SECURITY.md) · [Contributing](CONTRIBUTING.md) | Open-source license, vulnerability disclosure, and contributor guide |
 
 ## Repository Layout
