@@ -26,6 +26,7 @@ import '../settings/logs_viewer_sheet.dart';
 import 'letterbox_panels.dart';
 import 'movable_dock.dart';
 import 'multi_session_screen.dart';
+import 'session_header_bar.dart';
 import 'soft_keyboard_bar.dart';
 import 'split_screen_coordinator.dart';
 
@@ -73,6 +74,7 @@ class _SessionScreenState extends State<SessionScreen>
   bool _showKeyboardBar = false;
   bool _showFloatingOverlay = false;
   bool _showStatsOverlay = false;
+  bool _showSessionBar = true;
   bool _audioMuted = false;
   bool _keepHostAwake = false;
   bool _appliedInitialPrefs = false;
@@ -1133,7 +1135,35 @@ class _SessionScreenState extends State<SessionScreen>
           emit: _session.sendInput,
         ),
         child: SafeArea(
-          child: LayoutBuilder(
+          child: Column(
+            children: [
+              // Non-overlapping docked header bar above the remote viewport
+              // so host top menus (macOS menu bar / window buttons) are never blocked.
+              if (_showSessionBar)
+                SessionHeaderBar(
+                  hostName: widget.host.name,
+                  pathBadge: pathBadge,
+                  statusText: _statusText,
+                  focusedExecutable: _focusedExecutable,
+                  monitors: _monitors,
+                  activeMonitorId: _activeMonitorId,
+                  isOnVirtualDisplay: _isOnVirtualDisplay,
+                  showStatsOverlay: _showStatsOverlay,
+                  dictating: _dictating,
+                  onDisconnect: () => Navigator.of(context).pop(),
+                  onSelectMonitor: _selectMonitor,
+                  onWakeDisplay: () {
+                    PocketDeskHaptics.click();
+                    _session.wakeDisplay();
+                  },
+                  onRefresh: () => unawaited(_session.refreshOnResume()),
+                  onToggleStats: () =>
+                      setState(() => _showStatsOverlay = !_showStatsOverlay),
+                  onCollapse: () => setState(() => _showSessionBar = false),
+                  onOpenMenu: () => _openSessionMenuSheet(activeProfile),
+                ),
+              Expanded(
+                child: LayoutBuilder(
             builder: (context, constraints) {
               final viewSize = constraints.biggest;
               final dockOnTop = placement.edge == DockEdge.top;
@@ -1377,183 +1407,21 @@ class _SessionScreenState extends State<SessionScreen>
                         onTapMediaKey: _sendTapKey,
                       ),
 
-                  // Compact floating status chip & commercial session controls
-                  Positioned(
-                    top: dockOnTop ? 74 : 8,
-                    left: 10,
-                    child: _TranslucentSurface(
-                      radius: 20,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 4),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Tooltip(
-                            message: 'Disconnect',
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(14),
-                              onTap: () => Navigator.of(context).pop(),
-                              child: const Padding(
-                                padding: EdgeInsets.all(4),
-                                child: Icon(Icons.chevron_left, size: 18),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Container(
-                            width: 7,
-                            height: 7,
-                            decoration: BoxDecoration(
-                              color: _statusText == 'Connected'
-                                  ? PocketDeskTheme.online
-                                  : PocketDeskTheme.warning,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            '${widget.host.name} · $pathBadge'
-                            '${_statusText == 'Connected' ? '' : ' · $_statusText'}'
-                            '${_focusedExecutable != null ? " · $_focusedExecutable" : ""}',
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w500,
-                              color: Colors.white70,
-                            ),
-                          ),
-                          if (_monitors.length > 1) ...[
-                            const SizedBox(width: 6),
-                            PopupMenuButton<String>(
-                              tooltip: 'Select Display',
-                              color: PocketDeskTheme.bgElevated,
-                              onSelected: _selectMonitor,
-                              itemBuilder: (_) => [
-                                for (final m in _monitors)
-                                  PopupMenuItem(
-                                    value: m.id,
-                                    child: Row(
-                                      children: [
-                                        Icon(
-                                          m.id == _activeMonitorId
-                                              ? Icons.check_circle
-                                              : Icons.monitor_outlined,
-                                          size: 16,
-                                          color: m.id == _activeMonitorId
-                                              ? PocketDeskTheme.accent
-                                              : Colors.white60,
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Text('${m.name} (${m.width}×${m.height})'),
-                                      ],
-                                    ),
-                                  ),
-                              ],
-                              child: const Padding(
-                                padding: EdgeInsets.all(3),
-                                child: Icon(Icons.monitor_outlined,
-                                    size: 16, color: Colors.white70),
-                              ),
-                            ),
-                          ],
-                          const SizedBox(width: 4),
-                          Tooltip(
-                            message: 'Wake Physical Display',
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(12),
-                              onTap: () {
-                                PocketDeskHaptics.click();
-                                _session.wakeDisplay();
-                              },
-                              child: Padding(
-                                padding: const EdgeInsets.all(3),
-                                child: Icon(
-                                  Icons.wb_sunny_rounded,
-                                  size: 16,
-                                  color: _isOnVirtualDisplay
-                                      ? PocketDeskTheme.warning
-                                      : Colors.white70,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Tooltip(
-                            message: 'Refresh Screen / Reconnect',
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(12),
-                              onTap: () => unawaited(_session.refreshOnResume()),
-                              child: const Padding(
-                                padding: EdgeInsets.all(3),
-                                child: Icon(
-                                  Icons.refresh_rounded,
-                                  size: 16,
-                                  color: Colors.white70,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Tooltip(
-                            message: 'Stats Overlay',
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(12),
-                              onTap: () => setState(() =>
-                                  _showStatsOverlay = !_showStatsOverlay),
-                              child: Padding(
-                                padding: const EdgeInsets.all(3),
-                                child: Icon(
-                                  Icons.speed_rounded,
-                                  size: 16,
-                                  color: _showStatsOverlay
-                                      ? PocketDeskTheme.accent
-                                      : Colors.white70,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Tooltip(
-                            message: 'Session Controls & Power',
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(12),
-                              onTap: () => _openSessionMenuSheet(activeProfile),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 6, vertical: 3),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      _dictating
-                                          ? Icons.mic
-                                          : Icons.tune_rounded,
-                                      size: 16,
-                                      color: _dictating
-                                          ? Colors.redAccent
-                                          : PocketDeskTheme.accent,
-                                    ),
-                                    const SizedBox(width: 4),
-                                    const Text(
-                                      'Menu',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
+                  if (!_showSessionBar)
+                    Positioned(
+                      bottom: dockOnTop ? 12 : 72,
+                      right: 12,
+                      child: CollapsedSessionHandle(
+                        connected: _statusText == 'Connected',
+                        dictating: _dictating,
+                        onExpand: () => setState(() => _showSessionBar = true),
+                        onOpenMenu: () => _openSessionMenuSheet(activeProfile),
                       ),
                     ),
-                  ),
 
                   if (_isOnVirtualDisplay)
                     Positioned(
-                      top: dockOnTop ? 114 : 48,
+                      top: dockOnTop ? 74 : 8,
                       left: 0,
                       right: 0,
                       child: Center(
@@ -1609,7 +1477,7 @@ class _SessionScreenState extends State<SessionScreen>
 
                   if (_transferBanner != null)
                     Positioned(
-                      top: dockOnTop ? 114 : 48,
+                      top: dockOnTop ? 74 : 8,
                       left: 12,
                       child: _TranslucentSurface(
                         child: Text(
@@ -1621,7 +1489,7 @@ class _SessionScreenState extends State<SessionScreen>
 
                   if (_showStatsOverlay)
                     Positioned(
-                      top: dockOnTop ? 114 : 48,
+                      top: dockOnTop ? 74 : 8,
                       right: 12,
                       child: _TranslucentSurface(
                         radius: 14,
@@ -1646,7 +1514,7 @@ class _SessionScreenState extends State<SessionScreen>
 
                   if (_appCommands.isNotEmpty && !_showKeyboardBar)
                     Positioned(
-                      top: dockOnTop ? 114 : 44,
+                      top: dockOnTop ? 74 : 8,
                       left: 10,
                       right: _showStatsOverlay ? 180 : 10,
                       child: SizedBox(
@@ -1723,6 +1591,9 @@ class _SessionScreenState extends State<SessionScreen>
                 ],
               );
             },
+          ),
+              ),
+            ],
           ),
         ),
       ),
